@@ -1,0 +1,112 @@
+// Binary wire format. Mirror of server/internal/protocol/protocol.go:
+// first byte is the message type, integers are little-endian, strings are
+// length-prefixed UTF-8 (str8: u8 length, str16: u16 length).
+
+export const C = { Join: 0x01, Keys: 0x02, Start: 0x03, Ping: 0x04 } as const
+export const S = {
+  Welcome: 0x81,
+  Lobby: 0x82,
+  RoundStart: 0x83,
+  Progress: 0x84,
+  RoundEnd: 0x85,
+  GameOver: 0x86,
+  Error: 0x87,
+  Pong: 0x88,
+} as const
+export const Mode = { Quick: 0, Create: 1, Join: 2 } as const
+export const BACKSPACE = 0x08
+export const MAX_KEYS_PER_BATCH = 64
+
+const enc = new TextEncoder()
+const dec = new TextDecoder()
+
+class Writer {
+  private buf = new Uint8Array(64)
+  private view = new DataView(this.buf.buffer)
+  private n = 0
+
+  constructor(type: number) {
+    this.u8(type)
+  }
+  private grow(extra: number) {
+    if (this.n + extra <= this.buf.length) return
+    const next = new Uint8Array(Math.max(this.buf.length * 2, this.n + extra))
+    next.set(this.buf)
+    this.buf = next
+    this.view = new DataView(next.buffer)
+  }
+  u8(v: number) {
+    this.grow(1)
+    this.buf[this.n++] = v
+    return this
+  }
+  u16(v: number) {
+    this.grow(2)
+    this.view.setUint16(this.n, v, true)
+    this.n += 2
+    return this
+  }
+  u32(v: number) {
+    this.grow(4)
+    this.view.setUint32(this.n, v, true)
+    this.n += 4
+    return this
+  }
+  str8(s: string) {
+    const b = enc.encode(s).slice(0, 255)
+    this.u8(b.length)
+    this.grow(b.length)
+    this.buf.set(b, this.n)
+    this.n += b.length
+    return this
+  }
+  bytes() {
+    return this.buf.subarray(0, this.n)
+  }
+}
+
+export class Reader {
+  private view: DataView
+  private off = 0
+  constructor(buf: ArrayBuffer) {
+    this.view = new DataView(buf)
+  }
+  u8() {
+    return this.view.getUint8(this.off++)
+  }
+  u16() {
+    const v = this.view.getUint16(this.off, true)
+    this.off += 2
+    return v
+  }
+  u32() {
+    const v = this.view.getUint32(this.off, true)
+    this.off += 4
+    return v
+  }
+  private str(n: number) {
+    const s = dec.decode(new Uint8Array(this.view.buffer, this.off, n))
+    this.off += n
+    return s
+  }
+  str8() {
+    return this.str(this.u8())
+  }
+  str16() {
+    return this.str(this.u16())
+  }
+}
+
+export const encodeJoin = (mode: number, name: string, code: string) =>
+  new Writer(C.Join).u8(mode).str8(name).str8(code).bytes()
+
+export const encodeStart = () => new Writer(C.Start).bytes()
+
+export const encodePing = (nonce: number) => new Writer(C.Ping).u32(nonce >>> 0).bytes()
+
+/** keys is a flat list of [dtMs, char, dtMs, char, ...]. */
+export function encodeKeys(keys: number[]) {
+  const w = new Writer(C.Keys).u8(keys.length / 2)
+  for (let i = 0; i < keys.length; i += 2) w.u16(Math.min(keys[i], 65535)).u8(keys[i + 1])
+  return w.bytes()
+}

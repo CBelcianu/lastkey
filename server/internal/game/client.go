@@ -1,0 +1,39 @@
+package game
+
+import "sync"
+
+// OutboxSize is how many messages may queue for one client before it is
+// considered too slow and disconnected. A room never blocks on a client.
+const OutboxSize = 256
+
+// Client is one connected player as seen by a room. The transport (WebSocket
+// writer goroutine) drains Out and stops when Done is closed.
+type Client struct {
+	Out  chan []byte
+	Done chan struct{}
+	once sync.Once
+}
+
+func NewClient() *Client {
+	return &Client{
+		Out:  make(chan []byte, OutboxSize),
+		Done: make(chan struct{}),
+	}
+}
+
+// Send queues msg without blocking. A client whose outbox is full is closed:
+// one slow connection must never stall a room.
+func (c *Client) Send(msg []byte) {
+	select {
+	case <-c.Done:
+	case c.Out <- msg:
+		stats.MsgsOut.Add(1)
+		stats.BytesOut.Add(uint64(len(msg)))
+	default:
+		stats.SlowKicks.Add(1)
+		c.Close()
+	}
+}
+
+// Close marks the client as gone. Safe to call more than once.
+func (c *Client) Close() { c.once.Do(func() { close(c.Done) }) }
