@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/CBelcianu/lastkey/server/internal/anticheat"
 	"github.com/CBelcianu/lastkey/server/internal/protocol"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	KeyRate        float64 // sustained keys/second allowed (25/s is about 300 WPM)
 	KeyBurst       float64
 	EarlyKeyGrace  time.Duration // accept keys this long before the round starts (clock skew)
+	AntiCheat      anticheat.Config
 }
 
 func DefaultConfig() Config {
@@ -40,6 +42,7 @@ func DefaultConfig() Config {
 		KeyRate:        25,
 		KeyBurst:       40,
 		EarlyKeyGrace:  300 * time.Millisecond,
+		AntiCheat:      anticheat.DefaultConfig(),
 	}
 }
 
@@ -47,7 +50,16 @@ func DefaultConfig() Config {
 type Result struct {
 	Code       string
 	Rounds     int
-	Placements []string // player names, first place first
+	Placements []Placement // first place first
+}
+
+// Placement is one player's outcome. Flags lists every anti-cheat finding in
+// the game, including review-only ones that did not affect play, so a rating
+// worker can skip or audit flagged games.
+type Placement struct {
+	Name         string
+	Disqualified bool
+	Flags        []anticheat.Flag
 }
 
 var (
@@ -88,6 +100,7 @@ type event struct {
 	name  string
 	keys  []protocol.Key
 	nonce uint32
+	at    time.Time // when a key batch arrived, taken before queueing in the inbox
 	reply chan joinReply
 }
 
@@ -113,6 +126,12 @@ type player struct {
 	// Key rate limiter (token bucket).
 	tokens   float64
 	tokensAt time.Time
+
+	// Anti-cheat: ac judges the current round; flags and disqualified cover
+	// the whole game.
+	ac           anticheat.Tracker
+	flags        []anticheat.Flag
+	disqualified bool
 }
 
 // Room is one match. All match state is owned by the room's goroutine and
@@ -136,6 +155,7 @@ type Room struct {
 	round      int
 	text       []byte
 	roundStart time.Time
+	roundDQs   int     // players disqualified mid-round, before it was scored
 	eliminated []uint8 // in elimination order, worst first
 	dirty      bool
 	timer      *time.Timer
@@ -177,10 +197,12 @@ func (r *Room) Join(c *Client, name string) (uint8, error) {
 	}
 }
 
-func (r *Room) Leave(c *Client)                     { r.post(event{kind: evLeave, c: c}) }
-func (r *Room) Keys(c *Client, keys []protocol.Key) { r.post(event{kind: evKeys, c: c, keys: keys}) }
-func (r *Room) Start(c *Client)                     { r.post(event{kind: evStart, c: c}) }
-func (r *Room) Ping(c *Client, nonce uint32)        { r.post(event{kind: evPing, c: c, nonce: nonce}) }
+func (r *Room) Leave(c *Client) { r.post(event{kind: evLeave, c: c}) }
+func (r *Room) Keys(c *Client, keys []protocol.Key) {
+	r.post(event{kind: evKeys, c: c, keys: keys, at: time.Now()})
+}
+func (r *Room) Start(c *Client)              { r.post(event{kind: evStart, c: c}) }
+func (r *Room) Ping(c *Client, nonce uint32) { r.post(event{kind: evPing, c: c, nonce: nonce}) }
 
 func (r *Room) post(ev event) bool {
 	select {
@@ -225,7 +247,7 @@ func (r *Room) handle(ev event, now time.Time) {
 	case evLeave:
 		r.leave(ev.c)
 	case evKeys:
-		r.keys(ev.c, ev.keys, now)
+		r.keys(ev.c, ev.keys, now, ev.at)
 	case evStart:
 		r.start(ev.c)
 	case evPing:
@@ -243,6 +265,7 @@ func (r *Room) join(c *Client, name string) (uint8, error) {
 	p := &player{
 		id: r.nextID, name: name, c: c, connected: true, alive: true,
 		tokens: r.cfg.KeyBurst, tokensAt: time.Now(),
+		ac: anticheat.NewTracker(&r.cfg.AntiCheat),
 	}
 	r.nextID++
 	r.players = append(r.players, p)
@@ -327,7 +350,7 @@ func (r *Room) start(c *Client) {
 	}
 }
 
-func (r *Room) keys(c *Client, keys []protocol.Key, now time.Time) {
+func (r *Room) keys(c *Client, keys []protocol.Key, now, arrival time.Time) {
 	p := r.byClient[c]
 	if p == nil || !p.alive || p.finished {
 		return
@@ -343,6 +366,11 @@ func (r *Room) keys(c *Client, keys []protocol.Key, now time.Time) {
 	}
 	stats.KeysIn.Add(uint64(len(keys)))
 
+	if f := p.ac.Observe(keys, arrival); f != nil {
+		r.disqualifyNow(p, *f, now)
+		return
+	}
+
 	p.tokens += now.Sub(p.tokensAt).Seconds() * r.cfg.KeyRate
 	if p.tokens > r.cfg.KeyBurst {
 		p.tokens = r.cfg.KeyBurst
@@ -350,9 +378,10 @@ func (r *Room) keys(c *Client, keys []protocol.Key, now time.Time) {
 	p.tokensAt = now
 
 	text := r.text
+	dropped := 0
 	for _, k := range keys {
 		if p.tokens < 1 {
-			stats.KeysDropped.Add(1)
+			dropped++
 			continue
 		}
 		p.tokens--
@@ -375,6 +404,10 @@ func (r *Room) keys(c *Client, keys []protocol.Key, now time.Time) {
 		} else if p.correct == i {
 			p.correct++
 		}
+	}
+	if dropped > 0 {
+		stats.KeysDropped.Add(uint64(dropped))
+		p.ac.Dropped(dropped)
 	}
 	r.dirty = true
 
@@ -410,6 +443,9 @@ func (r *Room) onTimer(now time.Time) {
 
 func (r *Room) startGame() {
 	r.timer.Stop()
+	for _, p := range r.players {
+		p.flags, p.disqualified = nil, false
+	}
 	r.phase = phaseCountdown // leave the lobby before updateAccepting
 	r.updateAccepting()
 	r.startRound()
@@ -425,8 +461,10 @@ func (r *Room) startRound() {
 			}
 			p.input = p.input[:0]
 			p.correct, p.errors, p.finished, p.finishedAt = 0, 0, false, 0
+			p.ac.Reset()
 		}
 	}
+	r.roundDQs = 0
 	r.phase = phaseCountdown
 	r.roundStart = time.Now().Add(r.cfg.Countdown)
 	r.dirty = false
@@ -467,11 +505,26 @@ func eliminateCount(n int) int {
 func (r *Room) endRound(now time.Time) {
 	r.timer.Stop()
 	alive := r.alivePlayers()
-	sort.SliceStable(alive, func(i, j int) bool { return better(alive[i], alive[j]) })
-	k := eliminateCount(len(alive))
-	for i := len(alive) - 1; i >= len(alive)-k; i-- {
-		alive[i].alive = false
-		r.eliminated = append(r.eliminated, alive[i].id)
+
+	// Players disqualified this round go out first and count toward the cut,
+	// so a cheater in the room does not cost an honest player their place.
+	k := eliminateCount(len(alive) + r.roundDQs)
+	dqs := r.roundDQs
+	contenders := make([]*player, 0, len(alive))
+	for _, p := range alive {
+		if f, dq := r.judge(p, now); dq {
+			r.knockOut(p, f)
+			dqs++
+		} else {
+			contenders = append(contenders, p)
+		}
+	}
+	k = max(0, k-dqs)
+
+	sort.SliceStable(contenders, func(i, j int) bool { return better(contenders[i], contenders[j]) })
+	for i := len(contenders) - 1; i >= len(contenders)-k; i-- {
+		contenders[i].alive = false
+		r.eliminated = append(r.eliminated, contenders[i].id)
 	}
 
 	w := protocol.NewWriter(protocol.SRoundEnd, 3+len(alive)*6)
@@ -519,9 +572,10 @@ func (r *Room) gameOver() {
 
 	stats.GamesPlayed.Add(1)
 	if r.hub.OnResult != nil {
-		res := Result{Code: r.Code, Rounds: r.round, Placements: make([]string, len(order))}
+		res := Result{Code: r.Code, Rounds: r.round, Placements: make([]Placement, len(order))}
 		for i, id := range order {
-			res.Placements[i] = r.playerByID(id).name
+			p := r.playerByID(id)
+			res.Placements[i] = Placement{Name: p.name, Disqualified: p.disqualified, Flags: p.flags}
 		}
 		r.hub.OnResult(res)
 	}
@@ -560,6 +614,51 @@ func (r *Room) backToLobby() {
 		return
 	}
 	r.broadcastLobby()
+}
+
+// --- anti-cheat ---
+
+// judge runs the end-of-round checks on p, records every flag, and reports
+// whether p is disqualified (and by which flag).
+func (r *Room) judge(p *player, now time.Time) (anticheat.Flag, bool) {
+	flags := p.ac.Evaluate(float64(r.wpm(p, now)), p.correct)
+	p.flags = append(p.flags, flags...)
+	var dq anticheat.Flag
+	found := false
+	for _, f := range flags {
+		if f.Severity == anticheat.Disqualify && !found {
+			dq, found = f, true
+		} else if f.Severity == anticheat.Review {
+			stats.Reviews[f.Reason].Add(1)
+		}
+	}
+	return dq, found
+}
+
+// disqualifyNow removes p in the middle of a round, for evidence that cannot
+// wait for the round to end.
+func (r *Room) disqualifyNow(p *player, f anticheat.Flag, now time.Time) {
+	p.flags = append(p.flags, f)
+	r.roundDQs++
+	r.knockOut(p, f)
+	r.broadcastLobby()
+	switch {
+	case r.aliveCount() <= 1:
+		r.gameOver()
+	case r.allAliveFinished():
+		r.endRound(now)
+	}
+}
+
+// knockOut eliminates a disqualified player and tells them why.
+func (r *Room) knockOut(p *player, f anticheat.Flag) {
+	p.alive = false
+	p.disqualified = true
+	r.eliminated = append(r.eliminated, p.id)
+	stats.Disqualified[f.Reason].Add(1)
+	if p.connected {
+		p.c.Send(protocol.Disqualified(uint8(f.Reason)))
+	}
 }
 
 // --- broadcasting ---

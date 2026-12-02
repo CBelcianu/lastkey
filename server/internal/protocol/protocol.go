@@ -47,6 +47,9 @@ const (
 	SError byte = 0x87
 	// Pong: [u32 nonce]
 	SPong byte = 0x88
+	// Disqualified: [u8 reason] (see anticheat.Reason). Sent only to the
+	// player who was disqualified; everyone else sees them eliminated.
+	SDisqualified byte = 0x89
 )
 
 // Backspace is the char value for a deleted character in a Keys batch.
@@ -169,6 +172,8 @@ func Error(msg string) []byte {
 	w.Str8(msg)
 	return w.B
 }
+
+func Disqualified(reason uint8) []byte { return []byte{SDisqualified, reason} }
 
 func Pong(nonce uint32) []byte {
 	w := NewWriter(SPong, 5)

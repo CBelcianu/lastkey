@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"sync/atomic"
+
+	"github.com/CBelcianu/lastkey/server/internal/anticheat"
 )
 
 // Stats are process-wide counters, exposed on /metrics.
@@ -17,6 +19,9 @@ type Stats struct {
 	KeysIn      atomic.Uint64
 	KeysDropped atomic.Uint64 // over the rate limit
 	SlowKicks   atomic.Uint64 // outbox full
+
+	Disqualified [anticheat.NumReasons]atomic.Uint64 // by reason
+	Reviews      [anticheat.NumReasons]atomic.Uint64 // review-only flags, by reason
 }
 
 var stats Stats
@@ -35,4 +40,8 @@ func (s *Stats) WriteText(w io.Writer) {
 	fmt.Fprintf(w, "lastkey_keys_in_total %d\n", s.KeysIn.Load())
 	fmt.Fprintf(w, "lastkey_keys_dropped_total %d\n", s.KeysDropped.Load())
 	fmt.Fprintf(w, "lastkey_slow_kicks_total %d\n", s.SlowKicks.Load())
+	for r := anticheat.Reason(1); r < anticheat.NumReasons; r++ {
+		fmt.Fprintf(w, "lastkey_anticheat_disqualified_total{reason=%q} %d\n", r, s.Disqualified[r].Load())
+		fmt.Fprintf(w, "lastkey_anticheat_reviews_total{reason=%q} %d\n", r, s.Reviews[r].Load())
+	}
 }

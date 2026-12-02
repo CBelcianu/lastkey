@@ -1,9 +1,11 @@
 package game
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/CBelcianu/lastkey/server/internal/anticheat"
 	"github.com/CBelcianu/lastkey/server/internal/protocol"
 )
 
@@ -92,7 +94,7 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 		}
 	}
 	<-resultSeen
-	if gotResult.Placements[0] != "e" || gotResult.Placements[4] != "a" {
+	if gotResult.Placements[0].Name != "e" || gotResult.Placements[4].Name != "a" {
 		t.Fatalf("result placements = %v", gotResult.Placements)
 	}
 	// 5 alive -> cut 2 -> 3 -> cut 1 -> 2 -> cut 1 -> winner: 3 rounds.
@@ -209,7 +211,8 @@ func newTestRoom(text string) (*Room, *player) {
 	r := &Room{cfg: cfg, quick: true, phase: phaseRunning, text: []byte(text), byClient: map[*Client]*player{},
 		roundStart: time.Now().Add(-5 * time.Second)}
 	c := NewClient()
-	p := &player{c: c, alive: true, connected: true, tokens: cfg.KeyBurst, tokensAt: time.Now()}
+	p := &player{c: c, alive: true, connected: true, tokens: cfg.KeyBurst, tokensAt: time.Now(),
+		ac: anticheat.NewTracker(&r.cfg.AntiCheat)}
 	r.players = []*player{p}
 	r.byClient[c] = p
 	return r, p
@@ -221,13 +224,13 @@ func TestScoringCountsOnlyTheCorrectPrefix(t *testing.T) {
 	r, p := newTestRoom("hello world")
 	now := time.Now()
 	// "hexlo": the x is wrong, so only "he" counts even though "lo" match.
-	r.keys(p.c, []protocol.Key{key('h'), key('e'), key('x'), key('l'), key('o')}, now)
+	r.keys(p.c, []protocol.Key{key('h'), key('e'), key('x'), key('l'), key('o')}, now, now)
 	if p.correct != 2 || p.errors != 1 {
 		t.Fatalf("correct=%d errors=%d, want 2 and 1", p.correct, p.errors)
 	}
 	// Backspace back to "he", then fix it.
 	bs := key(protocol.Backspace)
-	r.keys(p.c, []protocol.Key{bs, bs, bs, key('l'), key('l'), key('o')}, now)
+	r.keys(p.c, []protocol.Key{bs, bs, bs, key('l'), key('l'), key('o')}, now, now)
 	if p.correct != 5 || string(p.input) != "hello" {
 		t.Fatalf("correct=%d input=%q, want 5 and hello", p.correct, p.input)
 	}
@@ -237,7 +240,7 @@ func TestFinishingTheTextEndsTheRoundForTheLastTypist(t *testing.T) {
 	r, p := newTestRoom("ab")
 	r.timer = time.NewTimer(time.Hour)
 	r.hub = NewHub(r.cfg)
-	r.keys(p.c, []protocol.Key{key('a'), key('b'), key('c')}, time.Now())
+	r.keys(p.c, []protocol.Key{key('a'), key('b'), key('c')}, time.Now(), time.Now())
 	if !p.finished || p.correct != 2 {
 		t.Fatalf("finished=%v correct=%d", p.finished, p.correct)
 	}
@@ -250,12 +253,12 @@ func TestRateLimitDropsKeysBeyondTheBurst(t *testing.T) {
 	r, p := newTestRoom(string(make([]byte, 200)))
 	keys := make([]protocol.Key, 64)
 	now := p.tokensAt
-	r.keys(p.c, keys, now)
+	r.keys(p.c, keys, now, now)
 	if p.correct != int(r.cfg.KeyBurst) {
 		t.Fatalf("accepted %d keys, want burst of %v", p.correct, r.cfg.KeyBurst)
 	}
 	// One second later, KeyRate more tokens are available.
-	r.keys(p.c, keys, now.Add(time.Second))
+	r.keys(p.c, keys, now.Add(time.Second), now.Add(time.Second))
 	if want := int(r.cfg.KeyBurst + r.cfg.KeyRate); p.correct != want {
 		t.Fatalf("accepted %d keys total, want %d", p.correct, want)
 	}
@@ -266,5 +269,145 @@ func TestEliminateCount(t *testing.T) {
 		if got := eliminateCount(n); got != want {
 			t.Errorf("eliminateCount(%d) = %d, want %d", n, got, want)
 		}
+	}
+}
+
+// --- anti-cheat in rooms ---
+
+// newManualRoom returns a running quick-play room with n players and no
+// goroutine, so tests can feed keys with chosen arrival times.
+func newManualRoom(n int) (*Room, []*player, time.Time) {
+	cfg := DefaultConfig()
+	cfg.KeyRate, cfg.KeyBurst = 1e6, 1e6
+	base := time.Unix(1_000_000, 0)
+	r := &Room{
+		Code: "TEST", quick: true, cfg: cfg, hub: NewHub(cfg), phase: phaseRunning,
+		byClient: map[*Client]*player{}, timer: time.NewTimer(time.Hour),
+		text: []byte(strings.Repeat("abcd ", 200)), roundStart: base, round: 1,
+	}
+	ps := make([]*player, n)
+	for i := range ps {
+		p := &player{id: uint8(i), name: string(rune('a' + i)), c: NewClient(), connected: true, alive: true,
+			tokens: cfg.KeyBurst, tokensAt: base}
+		p.ac = anticheat.NewTracker(&r.cfg.AntiCheat)
+		r.players = append(r.players, p)
+		r.byClient[p.c] = p
+		ps[i] = p
+	}
+	return r, ps, base
+}
+
+// typeBatches has p type the room's text from its current position: batches
+// of perBatch keys, each key claiming claimMs, one batch every everyMs of
+// real time.
+func typeBatches(r *Room, p *player, start time.Time, batches, perBatch int, claimMs uint16, everyMs int) time.Time {
+	at := start
+	for b := 0; b < batches; b++ {
+		keys := make([]protocol.Key, perBatch)
+		for i := range keys {
+			keys[i] = protocol.Key{DtMs: claimMs, Char: r.text[len(p.input)+i]}
+		}
+		at = at.Add(time.Duration(everyMs) * time.Millisecond)
+		r.keys(p.c, keys, at, at)
+		if !p.alive {
+			break
+		}
+	}
+	return at
+}
+
+// typeHuman has p type n correct characters in one batch (too few to judge).
+func typeHuman(r *Room, p *player, n int, at time.Time) {
+	keys := make([]protocol.Key, n)
+	for i := range keys {
+		keys[i] = protocol.Key{DtMs: uint16(90 + 37*(i%5)), Char: r.text[i]}
+	}
+	r.keys(p.c, keys, at, at)
+}
+
+func disqualifiedReason(t *testing.T, c *Client) anticheat.Reason {
+	t.Helper()
+	for {
+		select {
+		case msg := <-c.Out:
+			if msg[0] == protocol.SDisqualified {
+				return anticheat.Reason(msg[1])
+			}
+		default:
+			return anticheat.ReasonNone
+		}
+	}
+}
+
+func TestMacroIsDisqualifiedAtRoundEndAndCountsTowardTheCut(t *testing.T) {
+	r, ps, base := newManualRoom(5)
+	cheater := ps[0]
+	// The fastest player, but every gap is exactly 100 ms (an honest clock:
+	// 6 keys per 600 ms).
+	end := typeBatches(r, cheater, base, 12, 6, 100, 600)
+	for i, n := range []int{40, 30, 20, 10} {
+		typeHuman(r, ps[i+1], n, base.Add(time.Second))
+	}
+	r.endRound(end)
+
+	if cheater.alive || !cheater.disqualified {
+		t.Fatal("macro was not disqualified")
+	}
+	if got := disqualifiedReason(t, cheater.c); got != anticheat.ReasonCadence {
+		t.Fatalf("cheater was told %v, want cadence", got)
+	}
+	// 5 players means a cut of 2: the cheater plus the slowest honest player.
+	if want := []uint8{0, 4}; string(r.eliminated) != string(want) {
+		t.Fatalf("eliminated %v, want %v", r.eliminated, want)
+	}
+	for _, p := range ps[1:4] {
+		if !p.alive || len(p.flags) > 0 {
+			t.Fatalf("honest player %s: alive=%v flags=%v", p.name, p.alive, p.flags)
+		}
+	}
+}
+
+func TestClockCheaterIsRemovedMidRoundAndSparesHonestPlayers(t *testing.T) {
+	r, ps, base := newManualRoom(3)
+	cheater := ps[0]
+	typeHuman(r, ps[1], 30, base.Add(time.Second))
+	typeHuman(r, ps[2], 20, base.Add(time.Second))
+	// Claims 120 ms per key, 6 keys per batch (720 ms), but sends a batch
+	// every 100 ms: it types 7 times faster than it says.
+	end := typeBatches(r, cheater, base, 20, 6, 120, 100)
+
+	if cheater.alive || !cheater.disqualified {
+		t.Fatal("clock cheater still in the round")
+	}
+	if got := disqualifiedReason(t, cheater.c); got != anticheat.ReasonClock {
+		t.Fatalf("cheater was told %v, want clock", got)
+	}
+	if r.phase != phaseRunning {
+		t.Fatalf("phase = %d, the round should go on for the two honest players", r.phase)
+	}
+	r.endRound(end)
+	// 3 players would cut 1, but the cheater already took that place.
+	if r.aliveCount() != 2 {
+		t.Fatalf("%d players alive after the round, want 2", r.aliveCount())
+	}
+}
+
+func TestResultCarriesAntiCheatFlags(t *testing.T) {
+	r, ps, base := newManualRoom(2)
+	var got Result
+	r.hub.OnResult = func(res Result) { got = res }
+	end := typeBatches(r, ps[0], base, 12, 6, 100, 600)
+	typeHuman(r, ps[1], 10, base.Add(time.Second))
+	r.endRound(end) // the macro is disqualified, so the game is over
+
+	if len(got.Placements) != 2 {
+		t.Fatalf("no result reported: %+v", got)
+	}
+	winner, last := got.Placements[0], got.Placements[1]
+	if winner.Name != "b" || winner.Disqualified || len(winner.Flags) != 0 {
+		t.Fatalf("winner = %+v", winner)
+	}
+	if last.Name != "a" || !last.Disqualified || len(last.Flags) != 1 || last.Flags[0].Reason != anticheat.ReasonCadence {
+		t.Fatalf("last = %+v", last)
 	}
 }
