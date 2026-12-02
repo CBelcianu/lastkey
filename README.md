@@ -55,6 +55,14 @@ ping that goes through the room goroutine (so it measures room-loop latency,
 not just the socket). Server counters are on `/metrics`; CPU and memory
 profiles are on `http://localhost:6060/debug/pprof/`.
 
+Honest bots type with irregular, human-like gaps between keys. Add cheaters
+to check the anti-cheat, and read the `dq:` column: cheaters caught, and
+honest bots wrongly disqualified (should stay 0):
+
+```bash
+cd server && go run ./cmd/loadbot -n 400 -d 50s -cheaters 0.1 -cheat clock      # or -cheat metronome
+```
+
 ## How a game works
 
 1. Quick play puts you in a lobby of up to 16. It starts when full, or
@@ -85,15 +93,42 @@ a personal best per test length in the browser.
 - **Parsing happens on connection goroutines,** spread across cores, not in
   the room loop.
 - **The server is authoritative.** It owns the text, the clock and the score,
-  and rate-limits keys (25/s sustained, ~300 WPM). Clients also send the gap
-  between keys, for timing-based anti-cheat later.
+  and rate-limits keys (25/s sustained, ~300 WPM).
 - **Nothing touches a database during a match.** `Hub.OnResult` is the hook
   for publishing finished games to a rating worker.
+
+## Anti-cheat
+
+Each keystroke carries the gap since the previous one, measured by the
+client. Anything a client reports can be forged, so the server only trusts
+it as far as it can check it (`server/internal/anticheat`):
+
+| Check | Catches | Action |
+|---|---|---|
+| **Clock**: claimed key times may not run ahead of the times batches actually arrive (beyond 1.5 s + 5%) | bots that report human-looking gaps while sending keys faster | disqualified mid-round |
+| **Cadence**: variation of the gaps between keys (CV below 0.10, over at least 40 gaps) | macros and scripts with even timing | disqualified at round end |
+| Cadence CV below 0.20 | unusually even typing | flagged for review |
+| Sustained speed over 250 WPM, or 20+ keys over the rate limit | superhuman speed | flagged for review |
+
+A disqualified player is eliminated, told why, and placed last. They count
+toward that round's cut, so honest players don't lose a place to a cheater.
+Review flags don't affect play; they're attached to the game's `Result` so a
+rating worker can skip or audit flagged games. Counts are on `/metrics`
+(`lastkey_anticheat_*`).
+
+Measured: across 500 simulated honest typists (45 to 200 WPM) in unit tests
+and 1,000 honest bots under load, nothing was flagged; every clock and
+metronome cheater was caught.
+
+**What this does not catch:** a bot that types at a human pace with
+human-like jitter looks human by timing alone. That needs signals across
+games, such as sudden jumps against a player's rating history, plus review.
 
 ## Not built yet
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
 - Accounts, OpenSkill ratings, match history (Postgres), fed from `OnResult`.
-- Timing-based anti-cheat on the recorded key gaps.
+- Cross-game anti-cheat signals (speed jumps against rating history) and a
+  review queue for flagged games.
 - Mobile keyboard input.
