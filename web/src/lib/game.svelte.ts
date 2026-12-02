@@ -117,8 +117,11 @@ export class Game {
   }
 
   private queueKey(code: number) {
-    const t = performance.now()
-    this.keys.push(Math.round(t - (this.lastKeyAt || t)), code)
+    // Gaps between rounded timestamps add up exactly to the real elapsed time.
+    // Rounding each gap instead would drift, and the server checks that
+    // claimed time never runs ahead of real time.
+    const t = Math.round(performance.now())
+    this.keys.push(this.lastKeyAt ? t - this.lastKeyAt : 0, code)
     this.lastKeyAt = t
     if (this.keys.length / 2 >= P.MAX_KEYS_PER_BATCH) this.flushKeys()
   }
