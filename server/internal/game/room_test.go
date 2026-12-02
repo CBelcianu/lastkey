@@ -131,6 +131,64 @@ func TestLeavingMidGameEndsItForTheLastPlayer(t *testing.T) {
 	}
 }
 
+// waitFor reads c's messages until one of type typ arrives and returns it.
+func waitFor(t *testing.T, c *Client, typ byte) []byte {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case msg := <-c.Out:
+			if msg[0] == typ {
+				return msg
+			}
+		case <-deadline:
+			t.Fatalf("no message of type %#x", typ)
+		}
+	}
+}
+
+func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
+	hub := NewHub(fastConfig(16))
+	room := hub.CreateRoom()
+	host, guest, quitter := NewClient(), NewClient(), NewClient()
+	room.Join(host, "host")
+	room.Join(guest, "guest")
+	room.Join(quitter, "quitter")
+	room.Start(host)
+	waitFor(t, host, protocol.SRoundStart)
+	room.Leave(quitter)
+
+	waitFor(t, host, protocol.SGameOver)
+	// The room reopens: lobby with the two connected players, both alive again.
+	lobby := protocol.NewReader(waitFor(t, host, protocol.SLobby)[1:])
+	if hostID := lobby.U8(); hostID != 0 {
+		t.Fatalf("host id = %d, want 0", hostID)
+	}
+	if n := lobby.U8(); n != 2 {
+		t.Fatalf("lobby has %d players, want 2", n)
+	}
+	for i := 0; i < 2; i++ {
+		lobby.U8()
+		lobby.Str8()
+		if lobby.U8() != 1 {
+			t.Fatal("player not reset to alive")
+		}
+	}
+	if hub.FindRoom(room.Code) != room {
+		t.Fatal("private room was closed after the game")
+	}
+
+	// A friend can join with the same code, and the host can start again.
+	if _, err := room.Join(NewClient(), "late"); err != nil {
+		t.Fatalf("join after game: %v", err)
+	}
+	room.Start(host)
+	start := protocol.NewReader(waitFor(t, guest, protocol.SRoundStart)[1:])
+	if round := start.U8(); round != 1 {
+		t.Fatalf("rematch starts at round %d, want 1", round)
+	}
+}
+
 func TestQuickRoomStopsAcceptingWhenFull(t *testing.T) {
 	hub := NewHub(fastConfig(2))
 	r1 := hub.QuickRoom()
@@ -148,7 +206,7 @@ func TestQuickRoomStopsAcceptingWhenFull(t *testing.T) {
 // for testing scoring directly.
 func newTestRoom(text string) (*Room, *player) {
 	cfg := DefaultConfig()
-	r := &Room{cfg: cfg, phase: phaseRunning, text: []byte(text), byClient: map[*Client]*player{},
+	r := &Room{cfg: cfg, quick: true, phase: phaseRunning, text: []byte(text), byClient: map[*Client]*player{},
 		roundStart: time.Now().Add(-5 * time.Second)}
 	c := NewClient()
 	p := &player{c: c, alive: true, connected: true, tokens: cfg.KeyBurst, tokensAt: time.Now()}

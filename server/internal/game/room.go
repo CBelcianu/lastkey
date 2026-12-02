@@ -525,8 +525,41 @@ func (r *Room) gameOver() {
 		}
 		r.hub.OnResult(res)
 	}
+	if !r.quick {
+		r.backToLobby()
+		return
+	}
 	r.phase = phaseOver
 	r.setTimer(r.cfg.GameOverLinger)
+}
+
+// backToLobby reopens a private room after a game, keeping its code and
+// everyone still connected, so the host can start a rematch and friends can
+// join with the same code.
+func (r *Room) backToLobby() {
+	kept := r.players[:0]
+	for _, p := range r.players {
+		if p.connected {
+			p.alive = true
+			kept = append(kept, p)
+		}
+	}
+	clear(r.players[len(kept):]) // drop references to players who left
+	r.players = kept
+	if r.playerByID(r.hostID) == nil {
+		r.hostID = noHost
+		if len(r.players) > 0 {
+			r.hostID = r.players[0].id
+		}
+	}
+	r.round = 0
+	r.eliminated = r.eliminated[:0]
+	r.phase = phaseLobby
+	if len(r.players) == 0 {
+		r.phase = phaseClosed
+		return
+	}
+	r.broadcastLobby()
 }
 
 // --- broadcasting ---

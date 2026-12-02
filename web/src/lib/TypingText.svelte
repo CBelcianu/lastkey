@@ -9,8 +9,10 @@
   $effect(() => {
     input
     if (!box || !caret) return
-    const line = caret.offsetHeight || 1
-    box.scrollTop = Math.max(0, caret.offsetTop - line)
+    // Snap to whole lines: find the caret's line, then show one line above it.
+    const line = parseFloat(getComputedStyle(box).lineHeight) || 1
+    const caretLine = Math.floor((caret.offsetTop + caret.offsetHeight / 2) / line)
+    box.scrollTop = Math.max(0, caretLine - 1) * line
   })
 </script>
 

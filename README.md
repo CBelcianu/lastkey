@@ -65,6 +65,12 @@ profiles are on `http://localhost:6060/debug/pprof/`.
    until you backspace it. Ties go to who finished first, then fewer errors.
 4. While more than 4 players are left, the bottom quarter (rounded up) is cut;
    after that, one per round. 16 players take 7 rounds.
+5. After a game, a private room goes back to its lobby with the same code and
+   everyone still connected, so the host can start a rematch.
+
+**Practice** is a solo 15/30/60-second speed test that runs entirely in the
+browser, with no server connection. It scores the same way as a match and keeps
+a personal best per test length in the browser.
 
 ## Performance design
 

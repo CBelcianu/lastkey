@@ -4,6 +4,7 @@
   import Lobby from './lib/Lobby.svelte'
   import Arena from './lib/Arena.svelte'
   import Results from './lib/Results.svelte'
+  import Practice from './lib/Practice.svelte'
 </script>
 
 <header>
@@ -16,6 +17,8 @@
 <main>
   {#if game.phase === 'menu' || game.phase === 'joining'}
     <Menu />
+  {:else if game.phase === 'practice'}
+    <Practice />
   {:else if game.phase === 'lobby'}
     <Lobby />
   {:else if game.phase === 'over'}

@@ -15,13 +15,15 @@
     {#each game.placements as id, i (id)}
       <li class:you={id === game.you} class:winner={i === 0}>
         <span class="place">#{i + 1}</span>
-        {game.nameOf(id)}
+        {game.placementNames[i]}
       </li>
     {/each}
   </ol>
 
   <div class="actions">
-    <button class="primary" onclick={() => game.playAgain()}>Play again</button>
+    <button class="primary" onclick={() => game.playAgain()}>
+      {game.isQuick ? 'Play again' : `Back to room ${game.code}`}
+    </button>
     <button onclick={() => game.leave()}>Menu</button>
   </div>
 </section>

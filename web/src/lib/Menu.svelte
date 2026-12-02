@@ -42,6 +42,7 @@
     </button>
     <button disabled={busy} onclick={() => go(Mode.Create)}>Create private room</button>
   </div>
+  <button class="practice" disabled={busy} onclick={() => game.practice()}>Practice solo</button>
 
   <form
     class="join"

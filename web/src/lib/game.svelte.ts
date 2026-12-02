@@ -1,6 +1,14 @@
 import * as P from './protocol'
 
-export type Phase = 'menu' | 'joining' | 'lobby' | 'countdown' | 'running' | 'intermission' | 'over'
+export type Phase =
+  | 'menu'
+  | 'practice'
+  | 'joining'
+  | 'lobby'
+  | 'countdown'
+  | 'running'
+  | 'intermission'
+  | 'over'
 
 export interface Player {
   id: number
@@ -39,6 +47,7 @@ export class Game {
   now = $state(performance.now())
   lastRound = $state<RoundRow[]>([])
   placements = $state<number[]>([])
+  placementNames = $state<string[]>([]) // snapshot: players may leave after the game
   rtt = $state<number | null>(null)
 
   me = $derived(this.players.find((p) => p.id === this.you))
@@ -63,9 +72,20 @@ export class Game {
   }
 
   playAgain() {
-    const [mode, name, code] = this.lastJoin
-    // Private rooms close after a game, so "again" means a new quick game.
-    this.join(mode === P.Mode.Quick ? mode : P.Mode.Quick, name, code)
+    const name = this.lastJoin[1]
+    if (this.isQuick) {
+      this.join(P.Mode.Quick, name)
+    } else if (this.ws?.readyState === WebSocket.OPEN) {
+      // The server already put this private room back in its lobby.
+      this.phase = 'lobby'
+    } else {
+      this.join(P.Mode.Join, name, this.code)
+    }
+  }
+
+  practice() {
+    this.error = ''
+    this.phase = 'practice'
   }
 
   start() {
@@ -246,6 +266,7 @@ export class Game {
         const order: number[] = []
         for (let i = 0; i < n; i++) order.push(r.u8())
         this.placements = order
+        this.placementNames = order.map((id) => this.nameOf(id))
         this.phase = 'over'
         break
       }
