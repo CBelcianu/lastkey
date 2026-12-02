@@ -5,7 +5,10 @@
 </script>
 
 <section>
-  {#if myPlace === 1}
+  {#if game.disqualified}
+    <h2>You were disqualified.</h2>
+    <p class="muted dq">Reason: {game.disqualified}.</p>
+  {:else if myPlace === 1}
     <h2>You won.</h2>
   {:else}
     <h2>You placed #{myPlace} of {game.placements.length}.</h2>
@@ -35,6 +38,9 @@
   }
   h2 {
     margin: 0 0 1rem;
+  }
+  .dq {
+    margin: -0.5rem 0 1rem;
   }
   ol {
     list-style: none;

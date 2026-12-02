@@ -49,6 +49,7 @@ export class Game {
   placements = $state<number[]>([])
   placementNames = $state<string[]>([]) // snapshot: players may leave after the game
   rtt = $state<number | null>(null)
+  disqualified = $state('') // reason, if the server disqualified you this game
 
   me = $derived(this.players.find((p) => p.id === this.you))
   isHost = $derived(this.host === this.you)
@@ -188,6 +189,7 @@ export class Game {
         this.placements = []
         this.lastRound = []
         this.round = 0
+        this.disqualified = ''
         this.phase = 'lobby'
         break
 
@@ -209,6 +211,7 @@ export class Game {
 
       case P.S.RoundStart: {
         this.round = r.u8()
+        if (this.round === 1) this.disqualified = '' // a new game in the same room
         const countdown = r.u16()
         const duration = r.u16()
         this.text = r.str16()
@@ -277,6 +280,11 @@ export class Game {
       case P.S.Error:
         this.error = r.str8()
         if (this.phase === 'joining') this.phase = 'menu'
+        break
+
+      case P.S.Disqualified:
+        this.disqualified = P.DisqualifyReason[r.u8()] ?? 'suspected cheating'
+        this.keys = []
         break
 
       case P.S.Pong:

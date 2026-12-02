@@ -12,7 +12,14 @@ export const S = {
   GameOver: 0x86,
   Error: 0x87,
   Pong: 0x88,
+  Disqualified: 0x89,
 } as const
+
+/** Why the server disqualified you (anticheat.Reason on the server). */
+export const DisqualifyReason: Record<number, string> = {
+  1: 'your keystroke timing did not match real time',
+  2: 'your typing rhythm was too regular to be human',
+}
 export const Mode = { Quick: 0, Create: 1, Join: 2 } as const
 export const BACKSPACE = 0x08
 export const MAX_KEYS_PER_BATCH = 64

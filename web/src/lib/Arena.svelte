@@ -33,7 +33,9 @@
     </span>
   </div>
 
-  {#if spectating}
+  {#if game.disqualified}
+    <p class="banner">Disqualified: {game.disqualified}. Spectating until the game ends.</p>
+  {:else if spectating}
     <p class="banner">You were eliminated. Spectating until the game ends.</p>
   {/if}
 
