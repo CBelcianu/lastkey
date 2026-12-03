@@ -1,8 +1,9 @@
 # Accounts and ratings: design
 
-Status: **in progress.** Steps 1 to 3 of the build order (`rating`, `db` and
-`results`) are built; the rest is proposed. Until sign-in exists (step 4),
-every player is a guest, so games are saved but not rated. Hosting context (Neon Postgres, Google
+Status: **in progress.** Steps 1 to 4 of the build order (`rating`, `db`,
+`results`, `accounts`) are built; the rest is proposed. Players can sign in,
+but rooms don't use it yet (step 5), so every player is still a guest in
+games, and games are saved but not rated. Hosting context (Neon Postgres, Google
 sign-in, secrets) is in [hosting-handoff.md](hosting-handoff.md).
 
 ## Goals
@@ -206,9 +207,13 @@ script is loaded on our pages, which keeps the client small and fast.
    Google asking for the `openid` scope only.
 2. `GET /auth/google/callback`: check `state`, exchange the code with the
    verifier, verify the ID token (signature, issuer, audience, expiry,
-   nonce). Find or create the user by Google's `sub` (a stable account ID).
-3. Create a session and set the cookie. New users go to a "choose a username"
-   page; returning users go back to the page they came from.
+   nonce). Look up the user by Google's `sub` (a stable account ID).
+3. A returning user gets a session and goes back to the page they came from.
+   A new user is **not created yet**: their `sub` goes into a signed,
+   30-minute cookie, `GET /api/me` answers `{"pendingSignup": true}`, and
+   the account is created when they choose a username
+   (`POST /api/me/username`). So every account has a username. Failures
+   send the player to `/?signin=failed|expired|cancelled|unavailable`.
 
 ### Sessions
 
@@ -217,8 +222,12 @@ script is loaded on our pages, which keeps the client small and fast.
   the parent domain can't read it), 30-day expiry, renewed on use.
 - The database stores only a SHA-256 hash of the token, so a database leak
   doesn't leak sessions. Logging out or deleting the account deletes it.
-- Validated sessions are cached in memory for a few minutes, so a busy
-  server doesn't query the database on every connection.
+- Validated sessions are cached in memory for 5 minutes, so a busy server
+  doesn't query the database on every connection. A logout on another game
+  node therefore takes up to 5 minutes to reach this one.
+- Renewal happens in `GET /api/me` (which the client calls on load) once
+  half the 30 days are used, so it costs at most about two writes a month
+  per player.
 
 ### WebSocket authentication
 
@@ -381,7 +390,7 @@ sleeps after 5 minutes without queries, so:
 | `GET /auth/google/login` | Start sign-in |
 | `GET /auth/google/callback` | Finish sign-in |
 | `POST /auth/logout` | End the session |
-| `GET /api/me` | The signed-in user and their ratings per mode, or 401 |
+| `GET /api/me` | `{"username"}` when signed in, `{"pendingSignup": true}` before choosing a username, or 401. Ratings come from `/api/users/{username}`, so `accounts` never reads the ratings table. |
 | `POST /api/me/username` | Choose or change the username |
 | `DELETE /api/me` | Delete the account |
 | `GET /api/modes` | Registered modes (ID and name) |
@@ -432,8 +441,10 @@ Each step is shippable on its own.
    without saving, and `/api/` answers 503. It doesn't reconnect later:
    a database that was down at startup needs a restart (or a background
    reconnect, still to do).
-4. `accounts`: Google sign-in, sessions, usernames, and the database-down
-   fallback.
+4. **Done.** `accounts`: Google sign-in, sessions, usernames, and the
+   database-down fallback. The game node turns sign-in on when the database
+   and `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_KEY` and
+   `PUBLIC_URL` are set. Account deletion is step 7.
 5. Signed-in players in rooms: WebSocket auth, one game at a time, ratings in
    the lobby.
 6. Client: sign-in button, username page, rating on the results screen,

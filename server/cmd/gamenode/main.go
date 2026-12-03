@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CBelcianu/lastkey/server/internal/accounts"
 	"github.com/CBelcianu/lastkey/server/internal/db"
 	"github.com/CBelcianu/lastkey/server/internal/game"
 	_ "github.com/CBelcianu/lastkey/server/internal/rating/modes" // registers the game modes
@@ -63,6 +64,24 @@ func main() {
 		})
 	}
 
+	// Sign-in needs the database and a Google OAuth client. Without them,
+	// everyone plays as a guest.
+	if acc := openAccounts(pool); acc != nil {
+		h := acc.Handler()
+		mux.Handle("/auth/", h)
+		mux.Handle("/api/me", h)
+		mux.Handle("/api/me/", h)
+	} else {
+		mux.HandleFunc("/auth/", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/?signin=unavailable", http.StatusFound)
+		})
+		mux.HandleFunc("/api/me", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"error":"sign-in is not available on this server"}`))
+		})
+	}
+
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		game.GlobalStats().WriteText(w)
@@ -105,6 +124,35 @@ func main() {
 		rec.Close() // saves games already finished
 		pool.Close()
 	}
+}
+
+// openAccounts sets up Google sign-in from the environment, or returns nil
+// (and logs why) to run with guests only:
+//
+//	PUBLIC_URL            where players reach the game, e.g. https://lastkey.cbelcianu.com
+//	GOOGLE_CLIENT_ID      the Google OAuth client
+//	GOOGLE_CLIENT_SECRET
+//	SESSION_KEY           32+ random bytes, e.g. from: openssl rand -base64 48
+func openAccounts(pool *pgxpool.Pool) *accounts.Accounts {
+	if pool == nil {
+		return nil
+	}
+	if os.Getenv("GOOGLE_CLIENT_ID") == "" {
+		log.Println("GOOGLE_CLIENT_ID not set: sign-in is off, everyone plays as a guest")
+		return nil
+	}
+	acc, err := accounts.New(pool, accounts.Config{
+		PublicURL:          os.Getenv("PUBLIC_URL"),
+		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
+		SessionKey:         []byte(os.Getenv("SESSION_KEY")),
+	})
+	if err != nil {
+		log.Printf("sign-in is off: %v", err)
+		return nil
+	}
+	log.Println("sign-in with Google is on")
+	return acc
 }
 
 // openDatabase connects and migrates, or returns nil (and logs why) to run

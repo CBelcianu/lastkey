@@ -121,7 +121,11 @@ Outputs: `ip`, `url`.
 
 The secrets reach the server as an environment file
 (`/etc/lastkey/env`, readable only by the `lastkey` user) written by
-cloud-init and loaded by the systemd unit with `EnvironmentFile=`. Changing a
+cloud-init and loaded by the systemd unit with `EnvironmentFile=`. The game
+node reads `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`SESSION_KEY` and `PUBLIC_URL` (e.g. `https://lastkey.cbelcianu.com`, not a
+secret; from the `domain` config). Without the database it runs with guests
+only and saves nothing; without the Google settings, sign-in is off. Changing a
 secret means `pulumi up`, which replaces the Droplet (it's disposable).
 
 **Cloud-init (runs once when the Droplet is created):**

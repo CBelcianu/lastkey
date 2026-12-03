@@ -17,6 +17,7 @@ server/                       Go game node
   internal/rating/            rating models per game mode (OpenSkill); modes register in rating/modes
   internal/db/                Postgres connection pool and embedded schema migrations
   internal/results/           saves finished games, updates ratings, serves /api/
+  internal/accounts/          Google sign-in, sessions, usernames (/auth/, /api/me)
   internal/server/            WebSocket connection handling
 web/                          Svelte 5 + Vite client
 ```
@@ -41,6 +42,14 @@ created on startup). Without it the game runs as before and `/api/` answers
 
 ```bash
 cd server && DATABASE_URL=postgres://postgres@localhost:55432/postgres go run ./cmd/gamenode -fill-wait 3s
+```
+
+Sign-in with Google turns on when the database is set and these are too
+(create an OAuth client in Google Cloud Console with the redirect URI
+`http://localhost:8080/auth/google/callback`):
+
+```bash
+export PUBLIC_URL=http://localhost:8080 GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... SESSION_KEY=$(openssl rand -base64 48)
 ```
 
 Saved data is served as JSON: `/api/modes`, `/api/leaderboard/{mode}`,
@@ -162,9 +171,9 @@ Neon's free Postgres tier; sign-in is with Google. See
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
-- Accounts and sign-in. Games are already saved (with `DATABASE_URL`) and
-  ratings work, but until players can sign in everyone is a guest, so no
-  game is rated yet. See [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
+- Signed-in players in games. Sign-in works (`/auth/google/login`), and
+  games are saved (with `DATABASE_URL`), but rooms don't use sign-in yet,
+  so everyone plays as a guest and no game is rated yet. See [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
 - Cross-game anti-cheat signals (speed jumps against rating history) and a
   review queue for flagged games.
 - Mobile keyboard input.
