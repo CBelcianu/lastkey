@@ -1,0 +1,430 @@
+# Accounts and ratings: design
+
+Status: **proposed, not built.** Hosting context (Neon Postgres, Google
+sign-in, secrets) is in [hosting-handoff.md](hosting-handoff.md).
+
+## Goals
+
+- Players can sign in with Google, pick a public username, and get a rating.
+- **Ratings are per game mode** (battle royale today; 1v1 and others later).
+- The rating system is **closed for modification, open for extension**:
+  adding a game mode adds code for that mode and changes nothing in the
+  results pipeline, storage, API or leaderboards.
+- Guests keep playing without an account, unrated.
+- Saving results and updating ratings never slows down a game.
+- The game keeps working when the database is unavailable (everyone plays as
+  a guest, unrated).
+- Fit Neon's free tier: little storage, and a database that sleeps when idle.
+
+Not in scope yet: matchmaking by rating (needs more players), other sign-in
+providers, friends lists, a review UI for anti-cheat flags.
+
+## 0. Module structure
+
+The design follows SOLID and *A Philosophy of Software Design* (APoSD): a few
+**deep modules** with small interfaces that hide a lot, split by what each
+module *knows* rather than by layer. There is deliberately **no generic
+`store` or repository layer**: a package of thin CRUD wrappers would be
+shallow, and knowledge of each table would be spread across modules. Instead,
+each module owns its tables and SQL.
+
+| Package | Knows (hides) | Interface |
+|---|---|---|
+| `rating` | Rating math: OpenSkill, display scale, provisional rules. No database, no HTTP. | `Model`, `Mode`, `Register`, `Lookup`, `All` |
+| `results` | Everything about finished games: the queue, retries, transactions, row-locking order, **which games are rated** (all rules in one place), guests, disqualifications. Owns `games`, `game_players`, `ratings`. Also answers reads: leaderboards, profiles, game lookups, with caching. | `New(db) *Recorder`; `(*Recorder).Record(game.Result)`, which never blocks or fails; `(*Recorder).Handler() http.Handler`; `Close()` |
+| `accounts` | Google sign-in (OIDC, PKCE, state, nonce), sessions (cookies, hashing, cache), usernames, account deletion. Owns `users` and `sessions`. | `New(db, cfg) *Accounts`; `Handler() http.Handler`; `Identify(*http.Request) User` (returns a guest when signed out *or* the database is down) |
+| `db` | Connecting to Postgres and applying migrations. Nothing else. | `Open(ctx, url) (*pgxpool.Pool, error)` |
+| `game` | Rooms and play, as today. Knows nothing about accounts, ratings or storage. | `Result` gains `GameID`, `Mode`, `Quick`, and a `UserID` per placement |
+
+One deliberate exception to "each module owns its tables": leaderboards and
+profiles need usernames, so `results` reads `users (id, username)` in its
+queries. That is the only cross-module table access; a join is far simpler
+than an API round trip between packages in one process.
+
+How the principles show up:
+
+- **Information hiding.** A model's state is opaque JSON that only the model
+  reads. The `score`, `display` and `provisional` columns are computed by the
+  model when a rating is written, so readers never need rating math.
+- **Define errors out of existence.** `Record` can't fail: it queues, retries
+  and, at worst, drops and counts a result internally. `Identify` can't fail:
+  any problem means "guest". Callers never handle database errors, and "the
+  database is down" needs no special case outside these two modules.
+- **Pull complexity downward.** Rules like "private rooms are unrated" and
+  "at least two signed-in players" live inside `results`, not in rooms or
+  handlers.
+- **Open/closed.** New game modes plug in through `rating.Register` (below).
+- **Dependency inversion.** The game node depends on two small functions:
+  `hub.OnResult = recorder.Record` and an identify function for the WebSocket
+  handler. `game` and `server` never import `accounts` or `results`.
+- **Single responsibility** at module level: each package has one reason to
+  change (rating math, game recording, identity, connectivity, play).
+- **Interface segregation:** `Model` has four methods, and every model needs
+  all four.
+
+## 1. Game modes and ratings
+
+### Concepts
+
+- A **mode** is a kind of game: `royale` (battle royale) today, `duel` (1v1)
+  later. Its ID is a short, stable string stored in the database; never rename
+  one.
+- A **rating model** is the math that turns a game's result into new ratings.
+  Several modes may share a model.
+- Each player has **one rating per mode**. A battle royale rating says
+  nothing about 1v1, and the two never mix.
+
+### The extension point
+
+Everything outside a mode talks to it through these types
+(`server/internal/rating`):
+
+```go
+// Model is a rating system. It owns the shape of its own state, so models
+// with different parameters (OpenSkill: mu and sigma; Glicko-2: rating,
+// deviation and volatility) fit the same storage.
+type Model interface {
+    // Initial is the state of a player with no games in this mode.
+    Initial() State
+
+    // Update takes one finished game's players in finishing order (Rank 1
+    // is the winner; equal ranks are ties) and returns their new states,
+    // in the same order. The only possible error is a stored state the
+    // model can't decode (corruption); `results` handles it in one place by
+    // recording that game unrated and counting it.
+    Update(standings []Standing) ([]State, error)
+
+    // Score is the number leaderboards sort by. It should be conservative,
+    // so a lucky new player doesn't top the board (OpenSkill: mu - 3*sigma).
+    Score(s State) float64
+
+    // Display is what players see, and whether it is still provisional.
+    Display(s State, games int) (value int, provisional bool)
+}
+
+// State is a model's per-player data, stored as JSON the model encodes and
+// decodes itself. Storage and the API never look inside.
+type State json.RawMessage
+
+type Standing struct {
+    State State
+    Rank  int
+}
+
+// Mode describes a game mode to the rating system.
+type Mode struct {
+    ID              string // "royale", "duel"; stable, stored in the database
+    Name            string // "Battle royale", for the UI
+    Model           Model
+    MinRatedPlayers int    // a game needs this many signed-in players to be rated
+}
+
+func Register(m Mode)            // called from the mode's init()
+func Lookup(id string) (Mode, bool)
+func All() []Mode                // for the API and leaderboard listings
+```
+
+The `results` module (recording, leaderboards, profiles) and the API only use
+`Lookup`, `Model` and the columns every model fills (`score`, `display`,
+`provisional`, `games`, `wins`). They contain no mode names and no rating
+math.
+
+### Adding a game mode later (for example 1v1)
+
+1. Implement the game itself: a room type that ends with an ordered result.
+2. Add `rating/modes/duel.go` with one `rating.Register(rating.Mode{...})`.
+   Reuse the OpenSkill model, or add a new `Model` (Glicko-2 is a common
+   choice for 1v1) in its own file.
+3. Add the mode's name to the client's mode picker.
+
+No changes to `results`, the database schema, the API handlers or the
+leaderboard. The new mode's ratings start empty; existing ratings are
+untouched. A test (below) guards this: it registers a fake mode and runs a
+game through the whole pipeline.
+
+### The first model: OpenSkill (Plackett-Luce)
+
+Battle royale is a free-for-all with a full finishing order, which is what
+OpenSkill's Plackett-Luce model is built for (Weng and Lin's Bayesian
+approximation; the open alternative to Microsoft's TrueSkill).
+
+- State: `{"mu": 25, "sigma": 8.333}` for a new player.
+- **We implement it ourselves** in `rating/openskill.go` (around 100 lines for
+  free-for-all games of individual players). The only Go library found is
+  small and little used. Correctness is pinned by tests whose expected values
+  come from the reference Python `openskill` package.
+- **Leaderboard score:** `mu - 3*sigma`. It rises as the system grows
+  confident, so ranking by it keeps lucky newcomers off the top.
+- **Displayed rating:** `round(1500 + 60 * (mu - 25))`, so a new player shows
+  1500 and a typical spread is about 1000 to 2000. It is marked provisional
+  ("1500?") until `sigma < 3` or 10 games, whichever comes first.
+
+These display constants are a product choice and live in the mode's
+registration, so changing them later is a one-line change that doesn't alter
+the stored state.
+
+## 2. Which games count
+
+| Situation | Rated? |
+|---|---|
+| Quick play with at least `MinRatedPlayers` (2) signed-in players | Yes |
+| Private rooms | **No.** Friends could otherwise trade wins to farm rating. |
+| Fewer than 2 signed-in players | No |
+| The database is unavailable | No; the game runs as normal |
+
+Within a rated game:
+
+- **Guests** take part in the ranking with the model's initial state and are
+  never updated. Beating a room of guests still counts, but not for much.
+- **Leavers** are already placed where they left (eliminated at that moment),
+  so quitting counts as losing.
+- **Disqualified players** (anti-cheat) are placed last and rated as last.
+  The game still counts for everyone else.
+- **Review flags** don't change the result. Every rating change is stored
+  with its before and after state, so a game can be reverted later if a
+  review finds cheating.
+- **One game at a time:** a signed-in user can't join a second game while
+  in one (prevents playing two tabs against each other). Enforced per game
+  node now; across nodes once matchmaking exists.
+
+## 3. Sign-in, sessions and privacy
+
+### Google sign-in
+
+Standard OpenID Connect authorization code flow with PKCE, all server-side,
+using `golang.org/x/oauth2` and `github.com/coreos/go-oidc/v3`. No Google
+script is loaded on our pages, which keeps the client small and fast.
+
+1. `GET /auth/google/login`: create `state`, `nonce` and a PKCE verifier;
+   store them in a short-lived (10 min), signed, HttpOnly cookie; redirect to
+   Google asking for the `openid` scope only.
+2. `GET /auth/google/callback`: check `state`, exchange the code with the
+   verifier, verify the ID token (signature, issuer, audience, expiry,
+   nonce). Find or create the user by Google's `sub` (a stable account ID).
+3. Create a session and set the cookie. New users go to a "choose a username"
+   page; returning users go back to the page they came from.
+
+### Sessions
+
+- An opaque random token (32 bytes) in a cookie: `HttpOnly`, `Secure`,
+  `SameSite=Lax`, host-only (no `Domain` attribute, so the personal site on
+  the parent domain can't read it), 30-day expiry, renewed on use.
+- The database stores only a SHA-256 hash of the token, so a database leak
+  doesn't leak sessions. Logging out or deleting the account deletes it.
+- Validated sessions are cached in memory for a few minutes, so a busy
+  server doesn't query the database on every connection.
+
+### WebSocket authentication
+
+The browser sends the session cookie with the WebSocket upgrade request (same
+host). The handler resolves it before accepting the connection and attaches
+the user to the client. Cross-site pages can't ride on a player's session:
+`SameSite=Lax` cookies aren't sent on cross-site WebSocket requests, and the
+existing origin check rejects other sites anyway.
+
+Signed-in players play under their username; the name in the Join message
+is ignored for them. Guests keep choosing a name, shown with a "guest" tag so
+they can't impersonate a username.
+
+### Usernames
+
+- 3 to 16 characters: letters, digits, `_` and `-`. Unique, ignoring case.
+- Chosen at first sign-in; changeable at most once every 30 days.
+- The Google account name is never shown or stored: it is usually a real
+  name, and players should choose what's public.
+
+### Privacy (GDPR: the game is hosted in the EU)
+
+- **Stored per user:** Google `sub`, username, timestamps, ratings and game
+  history. **Not stored:** email, real name, profile picture. Requesting only
+  the `openid` scope means Google doesn't even send them.
+- **Delete account** (`DELETE /api/me`) removes the user, their sessions and
+  ratings. Past games keep their placements, with the player shown as
+  "deleted player".
+- The session cookie is strictly necessary, so no cookie banner is needed.
+  A short privacy notice page is still needed before launch.
+
+## 4. Data model
+
+Plain Postgres (no Neon-specific features), migrations as numbered SQL files
+embedded in the binary and applied at startup.
+
+```sql
+CREATE TABLE users (
+    id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    google_sub          text NOT NULL UNIQUE,
+    username            text NOT NULL,
+    username_changed_at timestamptz,
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    last_seen_at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX users_username_lower ON users (lower(username));
+
+CREATE TABLE sessions (
+    token_hash bytea PRIMARY KEY,               -- SHA-256 of the cookie value
+    user_id    bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX sessions_user ON sessions (user_id);
+
+-- One row per player per mode. `state` belongs to the mode's model; the
+-- other columns are what every model provides, for sorting and display.
+CREATE TABLE ratings (
+    user_id     bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+    mode        text   NOT NULL,
+    state       jsonb  NOT NULL,
+    score       double precision NOT NULL,      -- Model.Score, leaderboard order
+    display     integer NOT NULL,               -- Model.Display
+    provisional boolean NOT NULL,
+    games       integer NOT NULL DEFAULT 0,
+    wins        integer NOT NULL DEFAULT 0,
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, mode)
+);
+CREATE INDEX ratings_leaderboard ON ratings (mode, score DESC) WHERE NOT provisional;
+
+CREATE TABLE games (
+    id       uuid PRIMARY KEY,                  -- UUIDv7, made by the game node
+    mode     text NOT NULL,
+    rated    boolean NOT NULL,
+    rounds   smallint NOT NULL,
+    ended_at timestamptz NOT NULL
+);
+
+CREATE TABLE game_players (
+    game_id      uuid NOT NULL REFERENCES games ON DELETE CASCADE,
+    placement    smallint NOT NULL,             -- 1 = winner
+    user_id      bigint REFERENCES users ON DELETE SET NULL,   -- NULL: guest or deleted
+    name         text NOT NULL,                 -- name shown in that game
+    disqualified boolean NOT NULL DEFAULT false,
+    flags        jsonb,                         -- anti-cheat flags, if any
+    state_before jsonb,                         -- rated, signed-in players only
+    state_after  jsonb,
+    display_before integer,
+    display_after  integer,
+    PRIMARY KEY (game_id, placement)
+);
+CREATE INDEX game_players_user ON game_players (user_id, game_id);
+```
+
+**Storage estimate:** about 3 KB per 16-player game including indexes, so
+1 GB holds roughly 300,000 games. If that ever gets tight, stop storing rows
+for guests in unrated games.
+
+## 5. Results pipeline (inside `results`)
+
+```
+room ──OnResult = Recorder.Record──▶ bounded queue ──worker──one transaction──▶ Postgres
+                 (never blocks)                    (goroutine)
+```
+
+Everything below is internal to the `results` module; callers only see
+`Record`.
+
+1. When a game ends, the room creates its **game ID** (UUIDv7) and includes it
+   in the `GameOver` message, so clients can look the result up later
+   without waiting for the database.
+2. `OnResult` puts the result on a bounded in-memory queue and returns. If
+   the queue is full, the result is dropped and counted on `/metrics`;
+   games never wait on the database.
+3. The worker writes each game in **one transaction**:
+   - insert into `games`;
+   - if rated: lock the players' `ratings` rows for this mode
+     (`SELECT ... FOR UPDATE`, ordered by `user_id` so two games can't
+     deadlock), creating missing rows from `Model.Initial()`;
+   - run `Model.Update` with everyone in finishing order (guests at
+     `Initial()`);
+   - update `ratings` and insert `game_players` with before and after state.
+4. On a database error, retry with backoff (Neon may be waking up). After the
+   retries, drop the result and count it.
+
+Results still in the queue are lost if the process restarts. That's
+acceptable for now; with several game nodes the queue moves to Redis, which
+also fixes this.
+
+### Neon's compute budget
+
+The free tier includes 100 compute-hours a month. At the smallest size (0.25
+compute units) that is about 400 hours awake, around 13 hours a day. Neon
+sleeps after 5 minutes without queries, so:
+
+- Cap the Neon compute at its smallest size.
+- **Nothing queries the database on a timer.** Health checks don't touch it,
+  and leaderboards and profiles are cached in memory for 60 seconds.
+- When players are on all day, the budget runs out. That is the signal to move
+  to a paid plan. Hitting the limit suspends the database until the next
+  month, so the "database unavailable" behaviour above must work: sign-in is
+  turned off and games are unrated, but play continues.
+
+## 6. HTTP API
+
+| Method and path | Purpose |
+|---|---|
+| `GET /auth/google/login` | Start sign-in |
+| `GET /auth/google/callback` | Finish sign-in |
+| `POST /auth/logout` | End the session |
+| `GET /api/me` | The signed-in user and their ratings per mode, or 401 |
+| `POST /api/me/username` | Choose or change the username |
+| `DELETE /api/me` | Delete the account |
+| `GET /api/modes` | Registered modes (ID and name) |
+| `GET /api/leaderboard/{mode}` | Top 100 by score, non-provisional only, cached 60 s |
+| `GET /api/users/{username}` | Public profile: ratings per mode, recent games |
+| `GET /api/games/{id}` | One game's placements and rating changes |
+
+Requests that change state (`POST`, `DELETE`) must carry a matching `Origin`
+header, in addition to `SameSite=Lax`, to block cross-site request forgery.
+
+## 7. Game protocol changes
+
+- `Lobby` entries gain `[u8 flags][u16 rating]`: flag bit 0 = signed in, bit 1
+  = provisional; rating 0 = none. Ratings shown are for the room's mode.
+- `GameOver` gains the game ID (16 bytes) and the room's mode ID.
+- The results screen fetches `GET /api/games/{id}` and shows "+14" next to the
+  player's rating once the worker has written it (retrying for a few
+  seconds).
+
+## 8. Testing
+
+- **OpenSkill model:** expected values from the reference Python `openskill`
+  package for 2, 4 and 16 players, ties, and one player far stronger than the
+  rest.
+- **Open for extension:** a test registers a fake mode with a trivial model,
+  runs a game through the worker against a real Postgres, and checks its
+  ratings are stored, while `royale` ratings are untouched.
+- **`results`:** rated vs unrated games, guests, disqualified players,
+  two games finishing at once for overlapping players, database down then
+  back. Tested through its public interface (`Record`, then the read
+  endpoints), not its internals.
+- **Sign-in:** callback with a bad `state`, a bad nonce, an expired token, a
+  token for another client ID; a fake OIDC provider in tests, never Google.
+- **Sessions:** cookie attributes, expiry, logout, account deletion.
+- **Database tests** run against Postgres in a container locally and in CI.
+
+## 9. Build order
+
+Each step is shippable on its own.
+
+1. `rating` package: `Model`, `Mode`, registry, OpenSkill model and its tests.
+2. `db` package: connection pool (`pgx`) and embedded migrations; Postgres
+   in a container for tests.
+3. `results`: unrated history first, then ratings, then the read endpoints.
+   Game IDs in `GameOver`.
+4. `accounts`: Google sign-in, sessions, usernames, and the database-down
+   fallback.
+5. Signed-in players in rooms: WebSocket auth, one game at a time, ratings in
+   the lobby.
+6. Client: sign-in button, username page, rating on the results screen,
+   leaderboard and profile pages.
+7. Account deletion and the privacy notice.
+
+## Open questions
+
+- [ ] **Display scale:** 1500 ± 60 per OpenSkill point, provisional until 10
+      games. Fine as a start; revisit with real data.
+- [ ] **Rating decay** for inactive players: none for now.
+- [ ] **Username rules:** is a profanity filter needed before launch?
+- [ ] **Leaderboard minimum:** non-provisional only; also require activity in
+      the last 30 days?
+- [ ] **Google sign-in setup:** needs the final hostname for the redirect URI
+      (see the hosting handoff).
