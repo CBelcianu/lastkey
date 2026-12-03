@@ -36,7 +36,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 	roundTrip(t, RoundStart{Round: 2, Countdown: 3 * time.Second, Duration: 20 * time.Second, Text: "the quick fox"}, DecodeRoundStart)
 	roundTrip(t, Progress{Round: 1, Elapsed: 1234 * time.Millisecond, Players: []PlayerProgress{{0, 40, 87}, {5, 12, 30}}}, DecodeProgress)
 	roundTrip(t, RoundEnd{Round: 4, Players: []RoundResult{{1, 300, 120, false}, {2, 10, 9, true}}}, DecodeRoundEnd)
-	roundTrip(t, GameOver{4, 1, 0}, DecodeGameOver)
+	roundTrip(t, GameOver{ID: [16]byte{1, 2, 3, 15: 9}, Mode: "royale", Order: []uint8{4, 1, 0}}, DecodeGameOver)
 	roundTrip(t, Error("room not found"), DecodeError)
 	roundTrip(t, Pong(42), DecodePong)
 	roundTrip(t, Disqualified(2), DecodeDisqualified)
@@ -58,6 +58,8 @@ func TestWireLayout(t *testing.T) {
 		{"round end", RoundEnd{Round: 1, Players: []RoundResult{{2, 5, 6, true}}}.Encode(),
 			[]byte{SRoundEnd, 1, 1, 2, 5, 0, 6, 0, 1}},
 		{"start", Start{}.Encode(), []byte{CStart}},
+		{"game over", GameOver{ID: [16]byte{0xaa, 15: 0xbb}, Mode: "r", Order: []uint8{2, 0}}.Encode(),
+			[]byte{SGameOver, 0xaa, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xbb, 1, 'r', 2, 2, 0}},
 	}
 	for _, c := range cases {
 		if !bytes.Equal(c.got, c.want) {

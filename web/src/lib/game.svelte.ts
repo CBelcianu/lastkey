@@ -43,6 +43,7 @@ export class Game {
   lastRound = $state<RoundRow[]>([])
   placements = $state<number[]>([])
   placementNames = $state<string[]>([]) // snapshot: players may leave after the game
+  gameId = $state('') // the finished game, for looking up its saved result
   rtt = $state<number | null>(null)
   disqualified = $state('') // reason, if the server disqualified you this game
 
@@ -233,6 +234,7 @@ export class Game {
       case P.S.GameOver:
         this.placements = m.order
         this.placementNames = m.order.map((id) => this.nameOf(id))
+        this.gameId = m.gameId
         this.phase = 'over'
         break
 

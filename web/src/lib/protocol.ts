@@ -94,6 +94,13 @@ class Reader {
   bool() {
     return this.u8() !== 0
   }
+  /** 16 bytes, in the standard 8-4-4-4-12 hex form. */
+  uuid() {
+    const b = new Uint8Array(this.view.buffer, this.off, 16)
+    this.off += 16
+    const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  }
   list<T>(item: () => T): T[] {
     const n = this.u8()
     const out: T[] = []
@@ -134,7 +141,7 @@ export type ServerMessage =
   | { type: typeof S.RoundStart; round: number; countdown: number; duration: number; text: string }
   | { type: typeof S.Progress; round: number; elapsed: number; players: PlayerProgress[] }
   | { type: typeof S.RoundEnd; round: number; players: RoundResult[] }
-  | { type: typeof S.GameOver; order: number[] }
+  | { type: typeof S.GameOver; gameId: string; mode: string; order: number[] }
   | { type: typeof S.Error; message: string }
   | { type: typeof S.Pong; nonce: number }
   | { type: typeof S.Disqualified; reason: number }
@@ -165,7 +172,7 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
           players: r.list(() => ({ id: r.u8(), progress: r.u16(), wpm: r.u16(), eliminated: r.bool() })),
         }
       case S.GameOver:
-        return { type, order: r.list(() => r.u8()) }
+        return { type, gameId: r.uuid(), mode: r.str8(), order: r.list(() => r.u8()) }
       case S.Error:
         return { type, message: r.str8() }
       case S.Pong:

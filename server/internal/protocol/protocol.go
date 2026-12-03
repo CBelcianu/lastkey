@@ -301,22 +301,32 @@ func DecodeRoundEnd(frame []byte) (RoundEnd, bool) {
 	return m, r.ok()
 }
 
-// GameOver lists player ids by final place, winner first.
-// Layout: [u8 n] n x [u8 id].
-type GameOver []uint8
+// GameOver ends a game: its ID (to look the result up later) and mode, and
+// player ids by final place, winner first.
+// Layout: [16 bytes gameId][str8 mode][u8 n] n x [u8 id].
+type GameOver struct {
+	ID    [16]byte // a UUID
+	Mode  string
+	Order []uint8
+}
 
 func (m GameOver) Encode() []byte {
-	w := newWriter(SGameOver, 2+len(m))
-	w.u8(uint8(len(m)))
-	w.b = append(w.b, m...)
+	w := newWriter(SGameOver, 19+len(m.Mode)+len(m.Order))
+	w.b = append(w.b, m.ID[:]...)
+	w.str8(m.Mode)
+	w.u8(uint8(len(m.Order)))
+	w.b = append(w.b, m.Order...)
 	return w.b
 }
 
 func DecodeGameOver(frame []byte) (GameOver, bool) {
 	r := payload(frame, SGameOver)
-	m := make(GameOver, r.u8())
-	for i := range m {
-		m[i] = r.u8()
+	var m GameOver
+	copy(m.ID[:], r.take(16))
+	m.Mode = r.str8()
+	m.Order = make([]uint8, r.u8())
+	for i := range m.Order {
+		m.Order[i] = r.u8()
 	}
 	return m, r.ok()
 }

@@ -11,6 +11,11 @@ const OutboxSize = 256
 type Client struct {
 	Out  chan []byte
 	Done chan struct{}
+
+	// UserID is the signed-in user playing on this connection, or 0 for a
+	// guest. Set it before the client joins a room.
+	UserID int64
+
 	once sync.Once
 }
 

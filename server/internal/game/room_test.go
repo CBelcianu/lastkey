@@ -47,8 +47,8 @@ func bot(t *testing.T, room *Room, c *Client, skill int, result chan<- []uint8) 
 						room.Keys(c, typeChars(start.Text, skill))
 					}
 				case protocol.SGameOver:
-					order, _ := protocol.DecodeGameOver(msg)
-					result <- order
+					over, _ := protocol.DecodeGameOver(msg)
+					result <- over.Order
 					return
 				}
 			case <-c.Done:
@@ -68,6 +68,7 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 	room := hub.quickRoom()
 	for i := 0; i < 5; i++ {
 		c := NewClient()
+		c.UserID = int64(100 + i)
 		bot(t, room, c, i*5, results) // player i types i*5 chars per round
 		if id, err := room.Join(c, string(rune('a'+i))); err != nil || id != uint8(i) {
 			t.Fatalf("join %d: id=%d err=%v", i, id, err)
@@ -88,6 +89,12 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 	<-resultSeen
 	if gotResult.Placements[0].Name != "e" || gotResult.Placements[4].Name != "a" {
 		t.Fatalf("result placements = %v", gotResult.Placements)
+	}
+	if p := gotResult.Placements[0]; p.UserID != 104 {
+		t.Fatalf("winner's user ID = %d, want 104", p.UserID)
+	}
+	if gotResult.Mode != "royale" || !gotResult.Quick || gotResult.GameID == (GameID{}) || gotResult.EndedAt.IsZero() {
+		t.Fatalf("result = mode %q, quick %v, game %s, ended %v", gotResult.Mode, gotResult.Quick, gotResult.GameID, gotResult.EndedAt)
 	}
 	// 5 alive -> cut 2 -> 3 -> cut 1 -> 2 -> cut 1 -> winner: 3 rounds.
 	if gotResult.Rounds != 3 {

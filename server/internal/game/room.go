@@ -13,6 +13,7 @@ import (
 
 // Config holds the tunables of a match.
 type Config struct {
+	Mode           string // game mode ID for ratings and history, e.g. "royale"
 	MaxPlayers     int
 	MinPlayers     int
 	QuickFillWait  time.Duration // quick play: how long a lobby waits for more players
@@ -30,6 +31,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
+		Mode:           "royale",
 		MaxPlayers:     16,
 		MinPlayers:     2,
 		QuickFillWait:  10 * time.Second,
@@ -48,8 +50,12 @@ func DefaultConfig() Config {
 
 // Result is reported once per finished game, for ratings and history.
 type Result struct {
+	GameID     GameID
+	Mode       string // Config.Mode
+	Quick      bool   // quick play; false for a private room
 	Code       string
 	Rounds     int
+	EndedAt    time.Time
 	Placements []Placement // first place first
 }
 
@@ -57,6 +63,7 @@ type Result struct {
 // the game, including review-only ones that did not affect play, so a rating
 // worker can skip or audit flagged games.
 type Placement struct {
+	UserID       int64 // signed-in user, 0 for a guest
 	Name         string
 	Disqualified bool
 	Flags        []anticheat.Flag
@@ -493,14 +500,21 @@ func (r *Room) gameOver() {
 		order = append(order, r.eliminated[i])
 	}
 
-	r.broadcast(protocol.GameOver(order).Encode())
+	now := time.Now()
+	gameID := NewGameID(now)
+	r.broadcast(protocol.GameOver{ID: gameID, Mode: r.cfg.Mode, Order: order}.Encode())
 
 	stats.GamesPlayed.Add(1)
 	if r.hub.OnResult != nil {
-		res := Result{Code: r.Code, Rounds: r.round, Placements: make([]Placement, len(order))}
+		res := Result{
+			GameID: gameID, Mode: r.cfg.Mode, Quick: r.quick, Code: r.Code, Rounds: r.round, EndedAt: now,
+			Placements: make([]Placement, len(order)),
+		}
 		for i, id := range order {
 			p := r.playerByID(id)
-			res.Placements[i] = Placement{Name: p.name, Disqualified: p.disqualified, Flags: p.flags}
+			res.Placements[i] = Placement{
+				UserID: p.c.UserID, Name: p.name, Disqualified: p.disqualified, Flags: p.flags,
+			}
 		}
 		r.hub.OnResult(res)
 	}
