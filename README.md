@@ -171,9 +171,10 @@ Neon's free Postgres tier; sign-in is with Google. See
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
-- Signed-in players in games. Sign-in works (`/auth/google/login`), and
-  games are saved (with `DATABASE_URL`), but rooms don't use sign-in yet,
-  so everyone plays as a guest and no game is rated yet. See [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
+- Sign-in in the web client: a sign-in button, the username page, ratings
+  on the results screen, leaderboard and profile pages. The server side
+  works: sign in at `/auth/google/login`, and quick-play games with two or
+  more signed-in players are rated. See [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
 - Cross-game anti-cheat signals (speed jumps against rating history) and a
   review queue for flagged games.
 - Mobile keyboard input.

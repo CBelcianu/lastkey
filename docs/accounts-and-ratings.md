@@ -1,10 +1,11 @@
 # Accounts and ratings: design
 
-Status: **in progress.** Steps 1 to 4 of the build order (`rating`, `db`,
-`results`, `accounts`) are built; the rest is proposed. Players can sign in,
-but rooms don't use it yet (step 5), so every player is still a guest in
-games, and games are saved but not rated. Hosting context (Neon Postgres, Google
-sign-in, secrets) is in [hosting-handoff.md](hosting-handoff.md).
+Status: **in progress.** Steps 1 to 5 of the build order are built: players
+can sign in, play under their username with their rating in the lobby, and
+quick-play games with two or more signed-in players are rated. The web
+client has no sign-in button, username page or leaderboard yet (step 6).
+Hosting context (Neon Postgres, Google sign-in, secrets) is in
+[hosting-handoff.md](hosting-handoff.md).
 
 ## Goals
 
@@ -190,9 +191,13 @@ Within a rated game:
 - **Review flags** don't change the result. Every rating change is stored
   with its before and after state, so a game can be reverted later if a
   review finds cheating.
-- **One game at a time:** a signed-in user can't join a second game while
-  in one (prevents playing two tabs against each other). Enforced per game
-  node now; across nodes once matchmaking exists.
+- **One game at a time:** a signed-in user can't be in two games at once
+  (prevents playing two tabs against each other). When the account joins a
+  game on another connection, the old connection leaves its room first and
+  is closed with a message ("you joined a game in another tab or window").
+  The newest join wins, so a reloaded tab is never locked out by a dead
+  connection the server hasn't noticed yet. Enforced per game node now;
+  across nodes once matchmaking exists.
 
 ## 3. Sign-in, sessions and privacy
 
@@ -240,6 +245,20 @@ existing origin check rejects other sites anyway.
 Signed-in players play under their username; the name in the Join message
 is ignored for them. Guests keep choosing a name, shown with a "guest" tag so
 they can't impersonate a username.
+
+The `server` package takes this as two plain functions, so it depends on
+neither `accounts` nor `results`:
+
+- `Identify(r) (userID, username)`: `accounts.Identify`, called once per
+  connection.
+- `Rating(ctx, userID, mode) (display, provisional)`: `Recorder.Rating`,
+  called on each join with a 1-second limit. It is cached for 10 minutes and
+  updated as soon as this node commits a rated game, so players see their
+  new rating in the next lobby; 0 (no rating shown) when the database can't
+  answer.
+
+Each lobby entry carries flags (alive, signed in, provisional) and the
+rating: `[u8 id][str8 name][u8 flags][u16 rating]`.
 
 ### Usernames
 
@@ -445,8 +464,8 @@ Each step is shippable on its own.
    database-down fallback. The game node turns sign-in on when the database
    and `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_KEY` and
    `PUBLIC_URL` are set. Account deletion is step 7.
-5. Signed-in players in rooms: WebSocket auth, one game at a time, ratings in
-   the lobby.
+5. **Done.** Signed-in players in rooms: WebSocket auth, one game at a time
+   (newest join wins), ratings in the lobby.
 6. Client: sign-in button, username page, rating on the results screen,
    leaderboard and profile pages.
 7. Account deletion and the privacy notice.
