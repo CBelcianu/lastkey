@@ -32,7 +32,11 @@ func TestMessagesRoundTrip(t *testing.T) {
 	roundTrip(t, Keys{{DtMs: 120, Char: 'a'}, {DtMs: 0, Char: Backspace}}, DecodeKeys)
 	roundTrip(t, Ping(0xDEADBEEF), DecodePing)
 	roundTrip(t, Welcome{You: 3, Code: "XYZWV", MaxPlayers: 16}, DecodeWelcome)
-	roundTrip(t, Lobby{Host: NoHost, Players: []LobbyPlayer{{0, "a", true}, {7, "bob", false}}}, DecodeLobby)
+	roundTrip(t, Lobby{Host: NoHost, Players: []LobbyPlayer{
+		{ID: 0, Name: "a", Alive: true},
+		{ID: 7, Name: "bob", SignedIn: true, Rating: 1500, Provisional: true},
+		{ID: 9, Name: "cy", Alive: true, SignedIn: true, Rating: 2104},
+	}}, DecodeLobby)
 	roundTrip(t, RoundStart{Round: 2, Countdown: 3 * time.Second, Duration: 20 * time.Second, Text: "the quick fox"}, DecodeRoundStart)
 	roundTrip(t, Progress{Round: 1, Elapsed: 1234 * time.Millisecond, Players: []PlayerProgress{{0, 40, 87}, {5, 12, 30}}}, DecodeProgress)
 	roundTrip(t, RoundEnd{Round: 4, Players: []RoundResult{{1, 300, 120, false}, {2, 10, 9, true}}}, DecodeRoundEnd)
@@ -57,6 +61,8 @@ func TestWireLayout(t *testing.T) {
 			[]byte{SProgress, 3, 0x04, 0x01, 1, 9, 0x01, 0x02, 0x50, 0x00}},
 		{"round end", RoundEnd{Round: 1, Players: []RoundResult{{2, 5, 6, true}}}.Encode(),
 			[]byte{SRoundEnd, 1, 1, 2, 5, 0, 6, 0, 1}},
+		{"lobby", Lobby{Host: 1, Players: []LobbyPlayer{{ID: 4, Name: "z", Alive: true, SignedIn: true, Provisional: true, Rating: 0x05dc}}}.Encode(),
+			[]byte{SLobby, 1, 1, 4, 1, 'z', 0b111, 0xdc, 0x05}},
 		{"start", Start{}.Encode(), []byte{CStart}},
 		{"game over", GameOver{ID: [16]byte{0xaa, 15: 0xbb}, Mode: "r", Order: []uint8{2, 0}}.Encode(),
 			[]byte{SGameOver, 0xaa, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xbb, 1, 'r', 2, 2, 0}},

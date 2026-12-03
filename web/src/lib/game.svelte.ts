@@ -10,10 +10,7 @@ export type Phase =
   | 'intermission'
   | 'over'
 
-export interface Player {
-  id: number
-  name: string
-  alive: boolean
+export interface Player extends P.LobbyPlayer {
   progress: number
   wpm: number
 }
@@ -193,9 +190,9 @@ export class Game {
       case P.S.Lobby: {
         this.host = m.host
         const old = new Map(this.players.map((p) => [p.id, p]))
-        this.players = m.players.map(({ id, name, alive }) => {
-          const prev = old.get(id)
-          return { id, name, alive, progress: prev?.progress ?? 0, wpm: prev?.wpm ?? 0 }
+        this.players = m.players.map((p) => {
+          const prev = old.get(p.id)
+          return { ...p, progress: prev?.progress ?? 0, wpm: prev?.wpm ?? 0 }
         })
         break
       }

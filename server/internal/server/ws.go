@@ -74,7 +74,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				room.Leave(c)
 				room = nil
 			}
-			room, err = s.Hub.Join(c, m.Mode, cleanName(m.Name), strings.ToUpper(m.Code))
+			room, err = s.Hub.Join(c, m.Mode, game.Entrant{Name: cleanName(m.Name)}, strings.ToUpper(m.Code))
 			if err != nil {
 				c.Send(protocol.Error(err.Error()).Encode())
 			}

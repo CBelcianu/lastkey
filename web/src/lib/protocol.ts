@@ -122,9 +122,16 @@ class Reader {
 
 export interface LobbyPlayer {
   id: number
-  name: string
+  name: string // a username if signed in, else the name a guest chose
   alive: boolean
+  signedIn: boolean
+  provisional: boolean // the rating is still settling
+  rating: number // in the room's mode; 0 shows none
 }
+
+const LOBBY_ALIVE = 1
+const LOBBY_SIGNED_IN = 2
+const LOBBY_PROVISIONAL = 4
 export interface PlayerProgress {
   id: number
   progress: number
@@ -146,6 +153,20 @@ export type ServerMessage =
   | { type: typeof S.Pong; nonce: number }
   | { type: typeof S.Disqualified; reason: number }
 
+function lobbyPlayer(r: Reader): LobbyPlayer {
+  const id = r.u8()
+  const name = r.str8()
+  const f = r.u8()
+  return {
+    id,
+    name,
+    alive: (f & LOBBY_ALIVE) !== 0,
+    signedIn: (f & LOBBY_SIGNED_IN) !== 0,
+    provisional: (f & LOBBY_PROVISIONAL) !== 0,
+    rating: r.u16(),
+  }
+}
+
 /** Decodes one server frame. Returns null for a truncated or unknown frame. */
 export function decode(buf: ArrayBuffer): ServerMessage | null {
   const r = new Reader(buf)
@@ -155,7 +176,7 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
       case S.Welcome:
         return { type, you: r.u8(), code: r.str8(), maxPlayers: r.u8() }
       case S.Lobby:
-        return { type, host: r.u8(), players: r.list(() => ({ id: r.u8(), name: r.str8(), alive: r.bool() })) }
+        return { type, host: r.u8(), players: r.list(() => lobbyPlayer(r)) }
       case S.RoundStart:
         return { type, round: r.u8(), countdown: r.u16(), duration: r.u16(), text: r.str16() }
       case S.Progress:

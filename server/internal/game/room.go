@@ -69,6 +69,13 @@ type Placement struct {
 	Flags        []anticheat.Flag
 }
 
+// Entrant is how a player appears in a room's lobby.
+type Entrant struct {
+	Name        string // the username of a signed-in player
+	Rating      int    // in the room's mode; 0 shows none
+	Provisional bool
+}
+
 var (
 	ErrRoomClosed = errors.New("room closed")
 	ErrStarted    = errors.New("game already started")
@@ -104,7 +111,7 @@ const (
 type event struct {
 	kind  evKind
 	c     *Client
-	name  string
+	who   Entrant
 	keys  []protocol.Key
 	nonce uint32
 	at    time.Time // when a key batch arrived, taken before queueing in the inbox
@@ -117,11 +124,13 @@ type joinReply struct {
 }
 
 type player struct {
-	id        uint8
-	name      string
-	c         *Client
-	connected bool
-	alive     bool
+	id          uint8
+	name        string
+	rating      uint16
+	provisional bool
+	c           *Client
+	connected   bool
+	alive       bool
 
 	attempt attempt    // this round's typing
 	limit   keyLimiter // caps keys per second
@@ -184,10 +193,10 @@ func newRoom(h *Hub, code string, quick bool) *Room {
 
 // --- API used by connection goroutines ---
 
-// Join adds c to the room and returns its player id.
-func (r *Room) Join(c *Client, name string) (uint8, error) {
+// Join adds c to the room as who and returns its player id.
+func (r *Room) Join(c *Client, who Entrant) (uint8, error) {
 	reply := make(chan joinReply, 1)
-	if !r.post(event{kind: evJoin, c: c, name: name, reply: reply}) {
+	if !r.post(event{kind: evJoin, c: c, who: who, reply: reply}) {
 		return 0, ErrRoomClosed
 	}
 	select {
@@ -243,7 +252,7 @@ func (r *Room) setTimer(d time.Duration) { r.timer.Reset(d) }
 func (r *Room) handle(ev event, now time.Time) {
 	switch ev.kind {
 	case evJoin:
-		id, err := r.join(ev.c, ev.name)
+		id, err := r.join(ev.c, ev.who)
 		ev.reply <- joinReply{id, err}
 	case evLeave:
 		r.leave(ev.c)
@@ -256,7 +265,7 @@ func (r *Room) handle(ev event, now time.Time) {
 	}
 }
 
-func (r *Room) join(c *Client, name string) (uint8, error) {
+func (r *Room) join(c *Client, who Entrant) (uint8, error) {
 	if r.phase != phaseLobby {
 		return 0, ErrStarted
 	}
@@ -264,7 +273,8 @@ func (r *Room) join(c *Client, name string) (uint8, error) {
 		return 0, ErrRoomFull
 	}
 	p := &player{
-		id: r.nextID, name: name, c: c, connected: true, alive: true,
+		id: r.nextID, name: who.Name, c: c, connected: true, alive: true,
+		rating: uint16(min(max(who.Rating, 0), 0xffff)), provisional: who.Provisional,
 		limit: newKeyLimiter(r.cfg.KeyRate, r.cfg.KeyBurst, time.Now()),
 		ac:    anticheat.NewTracker(&r.cfg.AntiCheat),
 	}
@@ -613,7 +623,10 @@ func (r *Room) broadcast(msg []byte) {
 func (r *Room) broadcastLobby() {
 	lobby := protocol.Lobby{Host: r.hostID, Players: make([]protocol.LobbyPlayer, len(r.players))}
 	for i, p := range r.players {
-		lobby.Players[i] = protocol.LobbyPlayer{ID: p.id, Name: p.name, Alive: p.alive}
+		lobby.Players[i] = protocol.LobbyPlayer{
+			ID: p.id, Name: p.name, Alive: p.alive,
+			SignedIn: p.c.UserID != 0, Rating: p.rating, Provisional: p.provisional,
+		}
 	}
 	r.broadcast(lobby.Encode())
 }

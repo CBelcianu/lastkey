@@ -15,6 +15,8 @@
     {#each game.players as p (p.id)}
       <li class:you={p.id === game.you}>
         {p.name}
+        {#if !p.signedIn}<span class="muted">· guest</span>{/if}
+        {#if p.rating}<span class="rating">{p.rating}{p.provisional ? '?' : ''}</span>{/if}
         {#if p.id === game.host}<span class="muted">· host</span>{/if}
         {#if p.id === game.you}<span class="muted">· you</span>{/if}
       </li>
@@ -60,6 +62,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .rating {
+    float: right;
+    margin-left: 0.4rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
   }
   li.you {
     border-color: var(--you);

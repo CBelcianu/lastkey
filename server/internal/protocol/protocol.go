@@ -168,26 +168,48 @@ func DecodeWelcome(frame []byte) (Welcome, bool) {
 const NoHost uint8 = 255
 
 // Lobby lists everyone in the room.
-// Layout: [u8 hostId][u8 n] n x ([u8 id][str8 name][u8 alive]).
+// Layout: [u8 hostId][u8 n] n x ([u8 id][str8 name][u8 flags][u16 rating]),
+// flags: LobbyAlive | LobbySignedIn | LobbyProvisional.
 type Lobby struct {
 	Host    uint8 // NoHost in quick play
 	Players []LobbyPlayer
 }
 
 type LobbyPlayer struct {
-	ID    uint8
-	Name  string
-	Alive bool
+	ID          uint8
+	Name        string // a username for signed-in players, else the name a guest chose
+	Alive       bool
+	SignedIn    bool
+	Provisional bool   // the rating is still settling
+	Rating      uint16 // in the room's mode; 0 shows none
 }
 
+// Lobby player flags.
+const (
+	LobbyAlive       = 1 << 0
+	LobbySignedIn    = 1 << 1
+	LobbyProvisional = 1 << 2
+)
+
 func (m Lobby) Encode() []byte {
-	w := newWriter(SLobby, 3+len(m.Players)*12)
+	w := newWriter(SLobby, 3+len(m.Players)*14)
 	w.u8(m.Host)
 	w.u8(uint8(len(m.Players)))
 	for _, p := range m.Players {
 		w.u8(p.ID)
 		w.str8(p.Name)
-		w.bool(p.Alive)
+		var f uint8
+		if p.Alive {
+			f |= LobbyAlive
+		}
+		if p.SignedIn {
+			f |= LobbySignedIn
+		}
+		if p.Provisional {
+			f |= LobbyProvisional
+		}
+		w.u8(f)
+		w.u16(p.Rating)
 	}
 	return w.b
 }
@@ -197,7 +219,11 @@ func DecodeLobby(frame []byte) (Lobby, bool) {
 	m := Lobby{Host: r.u8()}
 	m.Players = make([]LobbyPlayer, r.u8())
 	for i := range m.Players {
-		m.Players[i] = LobbyPlayer{ID: r.u8(), Name: r.str8(), Alive: r.bool()}
+		p := LobbyPlayer{ID: r.u8(), Name: r.str8()}
+		f := r.u8()
+		p.Alive, p.SignedIn, p.Provisional = f&LobbyAlive != 0, f&LobbySignedIn != 0, f&LobbyProvisional != 0
+		p.Rating = r.u16()
+		m.Players[i] = p
 	}
 	return m, r.ok()
 }
