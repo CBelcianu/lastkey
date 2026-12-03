@@ -231,29 +231,11 @@ func newTestRoom(text string) (*Room, *player) {
 	r := &Room{cfg: cfg, quick: true, phase: phaseRunning, text: []byte(text), byClient: map[*Client]*player{},
 		roundStart: time.Now().Add(-5 * time.Second)}
 	c := NewClient()
-	p := &player{c: c, alive: true, connected: true, tokens: cfg.KeyBurst, tokensAt: time.Now(),
+	p := &player{c: c, alive: true, connected: true, limit: newKeyLimiter(cfg.KeyRate, cfg.KeyBurst, time.Now()),
 		ac: anticheat.NewTracker(&r.cfg.AntiCheat)}
 	r.players = []*player{p}
 	r.byClient[c] = p
 	return r, p
-}
-
-func key(ch byte) protocol.Key { return protocol.Key{DtMs: 100, Char: ch} }
-
-func TestScoringCountsOnlyTheCorrectPrefix(t *testing.T) {
-	r, p := newTestRoom("hello world")
-	now := time.Now()
-	// "hexlo": the x is wrong, so only "he" counts even though "lo" match.
-	r.keys(p.c, []protocol.Key{key('h'), key('e'), key('x'), key('l'), key('o')}, now, now)
-	if p.correct != 2 || p.errors != 1 {
-		t.Fatalf("correct=%d errors=%d, want 2 and 1", p.correct, p.errors)
-	}
-	// Backspace back to "he", then fix it.
-	bs := key(protocol.Backspace)
-	r.keys(p.c, []protocol.Key{bs, bs, bs, key('l'), key('l'), key('o')}, now, now)
-	if p.correct != 5 || string(p.input) != "hello" {
-		t.Fatalf("correct=%d input=%q, want 5 and hello", p.correct, p.input)
-	}
 }
 
 func TestFinishingTheTextEndsTheRoundForTheLastTypist(t *testing.T) {
@@ -261,26 +243,20 @@ func TestFinishingTheTextEndsTheRoundForTheLastTypist(t *testing.T) {
 	r.timer = time.NewTimer(time.Hour)
 	r.hub = NewHub(r.cfg)
 	r.keys(p.c, []protocol.Key{key('a'), key('b'), key('c')}, time.Now(), time.Now())
-	if !p.finished || p.correct != 2 {
-		t.Fatalf("finished=%v correct=%d", p.finished, p.correct)
+	if !p.attempt.finished || p.attempt.correct != 2 {
+		t.Fatalf("finished=%v correct=%d", p.attempt.finished, p.attempt.correct)
 	}
 	if r.phase != phaseOver {
 		t.Fatalf("phase = %d, want over (sole player finished)", r.phase)
 	}
 }
 
-func TestRateLimitDropsKeysBeyondTheBurst(t *testing.T) {
+func TestRoomDropsKeysOverTheRateLimit(t *testing.T) {
 	r, p := newTestRoom(string(make([]byte, 200)))
-	keys := make([]protocol.Key, 64)
-	now := p.tokensAt
-	r.keys(p.c, keys, now, now)
-	if p.correct != int(r.cfg.KeyBurst) {
-		t.Fatalf("accepted %d keys, want burst of %v", p.correct, r.cfg.KeyBurst)
-	}
-	// One second later, KeyRate more tokens are available.
-	r.keys(p.c, keys, now.Add(time.Second), now.Add(time.Second))
-	if want := int(r.cfg.KeyBurst + r.cfg.KeyRate); p.correct != want {
-		t.Fatalf("accepted %d keys total, want %d", p.correct, want)
+	now := p.limit.at
+	r.keys(p.c, make([]protocol.Key, 64), now, now)
+	if p.attempt.correct != int(r.cfg.KeyBurst) {
+		t.Fatalf("accepted %d keys, want burst of %v", p.attempt.correct, r.cfg.KeyBurst)
 	}
 }
 
@@ -308,7 +284,7 @@ func newManualRoom(n int) (*Room, []*player, time.Time) {
 	ps := make([]*player, n)
 	for i := range ps {
 		p := &player{id: uint8(i), name: string(rune('a' + i)), c: NewClient(), connected: true, alive: true,
-			tokens: cfg.KeyBurst, tokensAt: base}
+			limit: newKeyLimiter(cfg.KeyRate, cfg.KeyBurst, base)}
 		p.ac = anticheat.NewTracker(&r.cfg.AntiCheat)
 		r.players = append(r.players, p)
 		r.byClient[p.c] = p
@@ -325,7 +301,7 @@ func typeBatches(r *Room, p *player, start time.Time, batches, perBatch int, cla
 	for b := 0; b < batches; b++ {
 		keys := make([]protocol.Key, perBatch)
 		for i := range keys {
-			keys[i] = protocol.Key{DtMs: claimMs, Char: r.text[len(p.input)+i]}
+			keys[i] = protocol.Key{DtMs: claimMs, Char: r.text[len(p.attempt.input)+i]}
 		}
 		at = at.Add(time.Duration(everyMs) * time.Millisecond)
 		r.keys(p.c, keys, at, at)

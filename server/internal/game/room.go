@@ -116,16 +116,8 @@ type player struct {
 	connected bool
 	alive     bool
 
-	// Current round.
-	input      []byte
-	correct    int // length of the correctly typed prefix
-	errors     int
-	finished   bool
-	finishedAt time.Duration
-
-	// Key rate limiter (token bucket).
-	tokens   float64
-	tokensAt time.Time
+	attempt attempt    // this round's typing
+	limit   keyLimiter // caps keys per second
 
 	// Anti-cheat: ac judges the current round; flags and disqualified cover
 	// the whole game.
@@ -266,8 +258,8 @@ func (r *Room) join(c *Client, name string) (uint8, error) {
 	}
 	p := &player{
 		id: r.nextID, name: name, c: c, connected: true, alive: true,
-		tokens: r.cfg.KeyBurst, tokensAt: time.Now(),
-		ac: anticheat.NewTracker(&r.cfg.AntiCheat),
+		limit: newKeyLimiter(r.cfg.KeyRate, r.cfg.KeyBurst, time.Now()),
+		ac:    anticheat.NewTracker(&r.cfg.AntiCheat),
 	}
 	r.nextID++
 	r.players = append(r.players, p)
@@ -350,7 +342,7 @@ func (r *Room) start(c *Client) {
 
 func (r *Room) keys(c *Client, keys []protocol.Key, now, arrival time.Time) {
 	p := r.byClient[c]
-	if p == nil || !p.alive || p.finished {
+	if p == nil || !p.alive || p.attempt.finished {
 		return
 	}
 	switch r.phase {
@@ -369,52 +361,14 @@ func (r *Room) keys(c *Client, keys []protocol.Key, now, arrival time.Time) {
 		return
 	}
 
-	p.tokens += now.Sub(p.tokensAt).Seconds() * r.cfg.KeyRate
-	if p.tokens > r.cfg.KeyBurst {
-		p.tokens = r.cfg.KeyBurst
-	}
-	p.tokensAt = now
-
-	text := r.text
-	dropped := 0
-	for _, k := range keys {
-		if p.tokens < 1 {
-			dropped++
-			continue
-		}
-		p.tokens--
-		if k.Char == protocol.Backspace {
-			if n := len(p.input); n > 0 {
-				p.input = p.input[:n-1]
-				if p.correct > n-1 {
-					p.correct = n - 1
-				}
-			}
-			continue
-		}
-		i := len(p.input)
-		if i >= len(text) {
-			continue
-		}
-		p.input = append(p.input, k.Char)
-		if k.Char != text[i] {
-			p.errors++
-		} else if p.correct == i {
-			p.correct++
-		}
-	}
-	if dropped > 0 {
+	allowed := p.limit.allow(len(keys), now)
+	if dropped := len(keys) - allowed; dropped > 0 {
 		stats.KeysDropped.Add(uint64(dropped))
 		p.ac.Dropped(dropped)
 	}
 	r.dirty = true
-
-	if p.correct == len(text) {
-		p.finished = true
-		p.finishedAt = now.Sub(r.roundStart)
-		if r.allAliveFinished() {
-			r.endRound(now)
-		}
+	if p.attempt.typeKeys(r.text, keys[:allowed], now.Sub(r.roundStart)) && r.allAliveFinished() {
+		r.endRound(now)
 	}
 }
 
@@ -454,11 +408,7 @@ func (r *Room) startRound() {
 	r.text = RandomText(r.cfg.WordsPerRound, r.rng)
 	for _, p := range r.players {
 		if p.alive {
-			if cap(p.input) < len(r.text) {
-				p.input = make([]byte, 0, len(r.text))
-			}
-			p.input = p.input[:0]
-			p.correct, p.errors, p.finished, p.finishedAt = 0, 0, false, 0
+			p.attempt.reset(len(r.text))
 			p.ac.Reset()
 		}
 	}
@@ -474,17 +424,6 @@ func (r *Room) startRound() {
 		Text:      string(r.text),
 	}.Encode())
 	r.setTimer(r.cfg.Countdown)
-}
-
-// better reports whether a ranks above b in the current round.
-func better(a, b *player) bool {
-	if a.correct != b.correct {
-		return a.correct > b.correct
-	}
-	if a.finished && b.finished && a.finishedAt != b.finishedAt {
-		return a.finishedAt < b.finishedAt
-	}
-	return a.errors < b.errors
 }
 
 // eliminateCount is how many players are cut after a round with n alive:
@@ -519,7 +458,7 @@ func (r *Room) endRound(now time.Time) {
 	}
 	k = max(0, k-dqs)
 
-	sort.SliceStable(contenders, func(i, j int) bool { return better(contenders[i], contenders[j]) })
+	sort.SliceStable(contenders, func(i, j int) bool { return contenders[i].attempt.beats(&contenders[j].attempt) })
 	for i := len(contenders) - 1; i >= len(contenders)-k; i-- {
 		contenders[i].alive = false
 		r.eliminated = append(r.eliminated, contenders[i].id)
@@ -528,7 +467,7 @@ func (r *Room) endRound(now time.Time) {
 	end := protocol.RoundEnd{Round: uint8(r.round), Players: make([]protocol.RoundResult, len(alive))}
 	for i, p := range alive {
 		end.Players[i] = protocol.RoundResult{
-			ID: p.id, Progress: uint16(p.correct), WPM: r.wpm(p, now), Eliminated: !p.alive,
+			ID: p.id, Progress: uint16(p.attempt.correct), WPM: r.wpm(p, now), Eliminated: !p.alive,
 		}
 	}
 	r.broadcast(end.Encode())
@@ -607,7 +546,7 @@ func (r *Room) backToLobby() {
 // judge runs the end-of-round checks on p, records every flag, and reports
 // whether p is disqualified (and by which flag).
 func (r *Room) judge(p *player, now time.Time) (anticheat.Flag, bool) {
-	flags := p.ac.Evaluate(float64(r.wpm(p, now)), p.correct)
+	flags := p.ac.Evaluate(float64(r.wpm(p, now)), p.attempt.correct)
 	p.flags = append(p.flags, flags...)
 	var dq anticheat.Flag
 	found := false
@@ -675,7 +614,7 @@ func (r *Room) broadcastProgress(now time.Time) {
 	rows := r.progressRows[:0] // reused every tick
 	for _, p := range r.players {
 		if p.alive {
-			rows = append(rows, protocol.PlayerProgress{ID: p.id, Progress: uint16(p.correct), WPM: r.wpm(p, now)})
+			rows = append(rows, protocol.PlayerProgress{ID: p.id, Progress: uint16(p.attempt.correct), WPM: r.wpm(p, now)})
 		}
 	}
 	r.progressRows = rows
@@ -685,17 +624,7 @@ func (r *Room) broadcastProgress(now time.Time) {
 // --- helpers ---
 
 func (r *Room) wpm(p *player, now time.Time) uint16 {
-	elapsed := now.Sub(r.roundStart)
-	if p.finished {
-		elapsed = p.finishedAt
-	}
-	if elapsed > r.cfg.RoundDuration {
-		elapsed = r.cfg.RoundDuration
-	}
-	if elapsed < time.Second {
-		return 0
-	}
-	return uint16(float64(p.correct) / 5 / elapsed.Minutes())
+	return p.attempt.wpm(now.Sub(r.roundStart), r.cfg.RoundDuration)
 }
 
 func (r *Room) alivePlayers() []*player {
@@ -720,7 +649,7 @@ func (r *Room) aliveCount() int {
 
 func (r *Room) allAliveFinished() bool {
 	for _, p := range r.players {
-		if p.alive && !p.finished {
+		if p.alive && !p.attempt.finished {
 			return false
 		}
 	}
