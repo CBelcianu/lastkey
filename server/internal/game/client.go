@@ -16,7 +16,8 @@ type Client struct {
 	// guest. Set it before the client joins a room.
 	UserID int64
 
-	once sync.Once
+	once       sync.Once
+	kickReason string // set once, before Done closes
 }
 
 func NewClient() *Client {
@@ -42,3 +43,23 @@ func (c *Client) Send(msg []byte) {
 
 // Close marks the client as gone. Safe to call more than once.
 func (c *Client) Close() { c.once.Do(func() { close(c.Done) }) }
+
+// Kick closes the client with a reason for the player, unless it is
+// already closed.
+func (c *Client) Kick(reason string) {
+	c.once.Do(func() {
+		c.kickReason = reason
+		close(c.Done)
+	})
+}
+
+// KickReason says why the client was kicked, once Done is closed; it is
+// empty if the client was closed for any other reason.
+func (c *Client) KickReason() string {
+	select {
+	case <-c.Done:
+		return c.kickReason
+	default:
+		return ""
+	}
+}

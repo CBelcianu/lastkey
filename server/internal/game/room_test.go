@@ -436,3 +436,90 @@ func TestResultCarriesAntiCheatFlags(t *testing.T) {
 		t.Fatalf("last = %+v", last)
 	}
 }
+
+func TestSignedInPlayerIsInOneGameAtATime(t *testing.T) {
+	hub := NewHub(fastConfig(4))
+	room, _ := hub.Join(NewClient(), protocol.ModeQuick, Entrant{Name: "guest"}, "")
+	first := NewClient()
+	first.UserID = 7
+	if _, err := hub.Join(first, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	second := NewClient() // the same account in another tab
+	second.UserID = 7
+	if got, err := hub.Join(second, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil || got != room {
+		t.Fatalf("second tab: room %p (want %p), err %v", got, room, err)
+	}
+	select {
+	case <-first.Done:
+	default:
+		t.Fatal("first tab still connected")
+	}
+	if got := first.KickReason(); got != ErrPlayingElsewhere.Error() {
+		t.Fatalf("kick reason %q", got)
+	}
+	// The first tab left before the second joined: the account sits in the
+	// room once.
+	waitFor(t, second, protocol.SWelcome)
+	lobby, _ := protocol.DecodeLobby(waitFor(t, second, protocol.SLobby))
+	if len(lobby.Players) != 2 || lobby.Players[1].Name != "ada" {
+		t.Fatalf("lobby = %+v, want the guest and the second tab", lobby.Players)
+	}
+
+	// Guests are never kicked for sharing a room.
+	g1, g2 := NewClient(), NewClient()
+	hub.Join(g1, protocol.ModeQuick, Entrant{Name: "g"}, "")
+	hub.Join(g2, protocol.ModeQuick, Entrant{Name: "g"}, "")
+	if g1.KickReason() != "" || g2.KickReason() != "" {
+		t.Fatal("a guest was kicked")
+	}
+}
+
+func TestLeavingFreesTheAccountToPlayElsewhere(t *testing.T) {
+	hub := NewHub(fastConfig(4))
+	first := NewClient()
+	first.UserID = 7
+	room, _ := hub.Join(first, protocol.ModeCreate, Entrant{Name: "ada"}, "")
+	hub.Leave(first, room)
+
+	second := NewClient()
+	second.UserID = 7
+	if _, err := hub.Join(second, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if first.KickReason() != "" {
+		t.Fatal("a connection that had left its game was kicked")
+	}
+}
+
+func TestSimultaneousJoinsLeaveTheAccountInOneGame(t *testing.T) {
+	for range 20 {
+		hub := NewHub(fastConfig(16))
+		clients := make([]*Client, 6)
+		errs := make(chan error, len(clients))
+		for i := range clients {
+			clients[i] = NewClient()
+			clients[i].UserID = 7
+			go func(c *Client, mode byte) {
+				_, err := hub.Join(c, mode, Entrant{Name: "ada"}, "")
+				errs <- err
+			}(clients[i], []byte{protocol.ModeQuick, protocol.ModeCreate}[i%2])
+		}
+		joined := 0
+		for range clients {
+			if <-errs == nil {
+				joined++
+			}
+		}
+		connected := 0
+		for _, c := range clients {
+			if c.KickReason() == "" {
+				connected++
+			}
+		}
+		if connected != 1 || joined < 1 {
+			t.Fatalf("%d connections left in a game (%d joins succeeded), want 1", connected, joined)
+		}
+	}
+}

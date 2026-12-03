@@ -49,11 +49,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	go writeLoop(ctx, conn, c)
 
 	var room *game.Room
-	defer func() {
-		if room != nil {
-			room.Leave(c)
-		}
-	}()
+	defer func() { s.Hub.Leave(c, room) }()
 
 	for {
 		typ, data, err := conn.Read(ctx)

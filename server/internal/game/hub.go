@@ -23,16 +23,32 @@ type Hub struct {
 	mu    sync.Mutex
 	rooms map[string]*Room
 	quick *Room // the quick-play lobby currently being filled
+
+	// seats holds where each signed-in user plays on this node, so that
+	// they're in one game at a time: two tabs can't play each other.
+	seats map[int64]seat
+}
+
+type seat struct {
+	c    *Client
+	room *Room // nil while c is still joining
 }
 
 func NewHub(cfg Config) *Hub {
-	return &Hub{cfg: cfg, rooms: make(map[string]*Room)}
+	return &Hub{cfg: cfg, rooms: make(map[string]*Room), seats: make(map[int64]seat)}
 }
+
+// Mode is the game mode of this hub's rooms, e.g. "royale".
+func (h *Hub) Mode() string { return h.cfg.Mode }
 
 var (
 	ErrRoomNotFound = errors.New("room not found")
 	ErrBadJoinMode  = errors.New("bad join mode")
 	ErrNoQuickRoom  = errors.New("could not find a game, try again")
+
+	// ErrPlayingElsewhere is the reason given to a signed-in player's
+	// connection when the same account joins a game on another one.
+	ErrPlayingElsewhere = errors.New("you joined a game in another tab or window")
 )
 
 // quickJoinAttempts bounds retries when quick-play lobbies keep filling up
@@ -43,7 +59,81 @@ const quickJoinAttempts = 5
 // open lobby (opening one if needed); create opens a private room with c as
 // host; join enters the private room with the given code. The error's text
 // is meant for the player.
+//
+// A signed-in user plays one game at a time: if their account is in a room
+// on another connection, that connection leaves it and is kicked. The
+// newest join wins, so a reloaded tab is never locked out by a connection
+// the server hasn't yet noticed is dead.
 func (h *Hub) Join(c *Client, mode byte, who Entrant, code string) (*Room, error) {
+	h.claimSeat(c)
+	room, err := h.join(c, mode, who, code)
+	if err != nil {
+		h.freeSeat(c)
+		return nil, err
+	}
+	if !h.takeSeat(c, room) {
+		// The account joined again on another connection meanwhile.
+		room.Leave(c)
+		return nil, ErrPlayingElsewhere
+	}
+	return room, nil
+}
+
+// Leave takes c out of room (if not nil) and frees its account to play
+// elsewhere. Call it when the connection closes.
+func (h *Hub) Leave(c *Client, room *Room) {
+	if room != nil {
+		room.Leave(c)
+	}
+	h.freeSeat(c)
+}
+
+// claimSeat makes c its account's connection, taking the account out of
+// any game it's playing on another one. The old room hears of the leave
+// before c joins anywhere, so the account never sits in a room twice.
+func (h *Hub) claimSeat(c *Client) {
+	if c.UserID == 0 {
+		return
+	}
+	h.mu.Lock()
+	old := h.seats[c.UserID]
+	h.seats[c.UserID] = seat{c: c}
+	h.mu.Unlock()
+	if old.c != nil && old.c != c {
+		if old.room != nil {
+			old.room.Leave(old.c)
+		}
+		old.c.Kick(ErrPlayingElsewhere.Error())
+	}
+}
+
+// takeSeat records c's room, unless another connection has claimed the
+// account since c did.
+func (h *Hub) takeSeat(c *Client, room *Room) bool {
+	if c.UserID == 0 {
+		return true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.seats[c.UserID].c != c {
+		return false
+	}
+	h.seats[c.UserID] = seat{c: c, room: room}
+	return true
+}
+
+func (h *Hub) freeSeat(c *Client) {
+	if c.UserID == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.seats[c.UserID].c == c {
+		delete(h.seats, c.UserID)
+	}
+}
+
+func (h *Hub) join(c *Client, mode byte, who Entrant, code string) (*Room, error) {
 	switch mode {
 	case protocol.ModeQuick:
 		// A lobby can fill or start after quickRoom picks it; pick again.
