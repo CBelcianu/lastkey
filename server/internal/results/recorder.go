@@ -49,6 +49,8 @@ type Recorder struct {
 		saved, rated, unratedCorrupt   atomic.Uint64
 		queueFull, failed, closedEarly atomic.Uint64
 	}
+
+	cache *ttlCache // answers for Handler
 }
 
 // New starts a Recorder on pool, whose schema db.Open has brought up to date.
@@ -67,6 +69,7 @@ func newRecorder(pool *pgxpool.Pool, size int, delays []time.Duration) *Recorder
 		stop:        cancel,
 		drain:       make(chan struct{}),
 		done:        make(chan struct{}),
+		cache:       newTTLCache(),
 	}
 	go r.work()
 	return r
