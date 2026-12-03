@@ -197,39 +197,29 @@ func (b *bot) humanGap(mean float64) float64 {
 }
 
 func (b *bot) join(ctx context.Context, name string) error {
-	w := protocol.NewWriter(protocol.CJoin, 24)
-	w.U8(protocol.ModeQuick)
-	w.Str8(name)
-	w.Str8("")
-	return b.conn.Write(ctx, websocket.MessageBinary, w.B)
+	msg := protocol.Join{Mode: protocol.ModeQuick, Name: name}.Encode()
+	return b.conn.Write(ctx, websocket.MessageBinary, msg)
 }
 
 func (b *bot) handle(ctx context.Context, data []byte, i int) {
-	rd := protocol.NewReader(data[1:])
-	switch data[0] {
+	switch protocol.TypeOf(data) {
 	case protocol.SWelcome:
+		m, _ := protocol.DecodeWelcome(data)
 		b.mu.Lock()
-		b.id = rd.U8()
+		b.id = m.You
 		b.mu.Unlock()
 	case protocol.SRoundStart:
-		rd.U8()
-		countdown := time.Duration(rd.U16()) * time.Millisecond
-		rd.U16()
-		text := rd.Str16()
+		m, _ := protocol.DecodeRoundStart(data)
 		b.mu.Lock()
-		b.text, b.pos, b.typing, b.queue, b.lastMs = text, 0, true, nil, 0
-		b.nextAt = time.Now().Add(countdown).Add(b.gap())
+		b.text, b.pos, b.typing, b.queue, b.lastMs = m.Text, 0, true, nil, 0
+		b.nextAt = time.Now().Add(m.Countdown).Add(b.gap())
 		b.mu.Unlock()
 	case protocol.SRoundEnd:
-		rd.U8()
-		n := int(rd.U8())
+		m, _ := protocol.DecodeRoundEnd(data)
 		b.mu.Lock()
 		b.typing = false
-		for k := 0; k < n; k++ {
-			id := rd.U8()
-			rd.U16()
-			rd.U16()
-			if elim := rd.U8(); id == b.id && elim == 1 {
+		for _, p := range m.Players {
+			if p.ID == b.id && p.Eliminated {
 				b.text = "" // eliminated: spectate until game over
 			}
 		}
@@ -253,8 +243,8 @@ func (b *bot) handle(ctx context.Context, data []byte, i int) {
 			b.join(ctx, fmt.Sprintf("bot%d", i))
 		}()
 	case protocol.SPong:
-		sentMicros := rd.U32()
-		rtt := time.Duration(uint32(time.Now().UnixMicro())-sentMicros) * time.Microsecond
+		sentMicros, _ := protocol.DecodePong(data)
+		rtt := time.Duration(uint32(time.Now().UnixMicro())-uint32(sentMicros)) * time.Microsecond
 		rttMu.Lock()
 		rtts = append(rtts, rtt)
 		rttMu.Unlock()
@@ -274,9 +264,8 @@ func (b *bot) typeLoop(ctx context.Context) {
 		case now := <-t.C:
 			if now.Sub(lastPing) >= time.Second {
 				lastPing = now
-				w := protocol.NewWriter(protocol.CPing, 5)
-				w.U32(uint32(now.UnixMicro())) // wraps every ~71 minutes; fine for RTTs
-				if b.conn.Write(ctx, websocket.MessageBinary, w.B) != nil {
+				ping := protocol.Ping(uint32(now.UnixMicro())).Encode() // wraps every ~71 minutes; fine for RTTs
+				if b.conn.Write(ctx, websocket.MessageBinary, ping) != nil {
 					return
 				}
 			}
@@ -299,7 +288,7 @@ func (b *bot) nextBatch(now time.Time) []byte {
 	if !b.typing || b.text == "" {
 		return nil
 	}
-	keys := make([]protocol.Key, 0, 16)
+	keys := make(protocol.Keys, 0, 16)
 	for len(keys) < protocol.MaxKeysPerBatch && !b.nextAt.After(now) {
 		if len(b.queue) == 0 {
 			if b.pos >= len(b.text) {
@@ -332,11 +321,5 @@ func (b *bot) nextBatch(now time.Time) []byte {
 		return nil
 	}
 	keysOut.Add(int64(len(keys)))
-	w := protocol.NewWriter(protocol.CKeys, 2+len(keys)*3)
-	w.U8(uint8(len(keys)))
-	for _, k := range keys {
-		w.U16(k.DtMs)
-		w.U8(k.Char)
-	}
-	return w.B
+	return keys.Encode()
 }

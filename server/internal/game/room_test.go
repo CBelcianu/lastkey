@@ -40,22 +40,14 @@ func bot(t *testing.T, room *Room, c *Client, skill int, result chan<- []uint8) 
 		for {
 			select {
 			case msg := <-c.Out:
-				rd := protocol.NewReader(msg[1:])
-				switch msg[0] {
+				switch protocol.TypeOf(msg) {
 				case protocol.SRoundStart:
-					rd.U8()
-					rd.U16()
-					rd.U16()
-					text := rd.Str16()
+					start, _ := protocol.DecodeRoundStart(msg)
 					if skill > 0 {
-						room.Keys(c, typeChars(text, skill))
+						room.Keys(c, typeChars(start.Text, skill))
 					}
 				case protocol.SGameOver:
-					n := int(rd.U8())
-					order := make([]uint8, n)
-					for i := range order {
-						order[i] = rd.U8()
-					}
+					order, _ := protocol.DecodeGameOver(msg)
 					result <- order
 					return
 				}
@@ -140,7 +132,7 @@ func waitFor(t *testing.T, c *Client, typ byte) []byte {
 	for {
 		select {
 		case msg := <-c.Out:
-			if msg[0] == typ {
+			if protocol.TypeOf(msg) == typ {
 				return msg
 			}
 		case <-deadline:
@@ -162,18 +154,16 @@ func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 
 	waitFor(t, host, protocol.SGameOver)
 	// The room reopens: lobby with the two connected players, both alive again.
-	lobby := protocol.NewReader(waitFor(t, host, protocol.SLobby)[1:])
-	if hostID := lobby.U8(); hostID != 0 {
-		t.Fatalf("host id = %d, want 0", hostID)
+	lobby, _ := protocol.DecodeLobby(waitFor(t, host, protocol.SLobby))
+	if lobby.Host != 0 {
+		t.Fatalf("host id = %d, want 0", lobby.Host)
 	}
-	if n := lobby.U8(); n != 2 {
-		t.Fatalf("lobby has %d players, want 2", n)
+	if len(lobby.Players) != 2 {
+		t.Fatalf("lobby has %d players, want 2", len(lobby.Players))
 	}
-	for i := 0; i < 2; i++ {
-		lobby.U8()
-		lobby.Str8()
-		if lobby.U8() != 1 {
-			t.Fatal("player not reset to alive")
+	for _, p := range lobby.Players {
+		if !p.Alive {
+			t.Fatalf("player %s not reset to alive", p.Name)
 		}
 	}
 	if hub.FindRoom(room.Code) != room {
@@ -185,9 +175,9 @@ func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 		t.Fatalf("join after game: %v", err)
 	}
 	room.Start(host)
-	start := protocol.NewReader(waitFor(t, guest, protocol.SRoundStart)[1:])
-	if round := start.U8(); round != 1 {
-		t.Fatalf("rematch starts at round %d, want 1", round)
+	start, _ := protocol.DecodeRoundStart(waitFor(t, guest, protocol.SRoundStart))
+	if start.Round != 1 {
+		t.Fatalf("rematch starts at round %d, want 1", start.Round)
 	}
 }
 
@@ -330,8 +320,8 @@ func disqualifiedReason(t *testing.T, c *Client) anticheat.Reason {
 	for {
 		select {
 		case msg := <-c.Out:
-			if msg[0] == protocol.SDisqualified {
-				return anticheat.Reason(msg[1])
+			if reason, ok := protocol.DecodeDisqualified(msg); ok {
+				return anticheat.Reason(reason)
 			}
 		default:
 			return anticheat.ReasonNone

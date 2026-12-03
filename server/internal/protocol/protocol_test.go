@@ -1,0 +1,94 @@
+package protocol
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// roundTrip encodes m, decodes it with decode, and checks the result is m.
+func roundTrip[T any](t *testing.T, m interface{ Encode() []byte }, decode func([]byte) (T, bool)) {
+	t.Helper()
+	frame := m.Encode()
+	got, ok := decode(frame)
+	if !ok {
+		t.Fatalf("%T: decode failed for % x", m, frame)
+	}
+	if !reflect.DeepEqual(any(got), m) {
+		t.Fatalf("%T: round trip = %+v, want %+v", m, got, m)
+	}
+	// Every strict prefix is a short read and must fail.
+	for n := 1; n < len(frame); n++ {
+		if _, ok := decode(frame[:n]); ok {
+			t.Fatalf("%T: decoding %d of %d bytes succeeded", m, n, len(frame))
+		}
+	}
+}
+
+func TestMessagesRoundTrip(t *testing.T) {
+	roundTrip(t, Join{Mode: ModeJoin, Name: "ada", Code: "ABCDE"}, DecodeJoin)
+	roundTrip(t, Keys{{DtMs: 120, Char: 'a'}, {DtMs: 0, Char: Backspace}}, DecodeKeys)
+	roundTrip(t, Ping(0xDEADBEEF), DecodePing)
+	roundTrip(t, Welcome{You: 3, Code: "XYZWV", MaxPlayers: 16}, DecodeWelcome)
+	roundTrip(t, Lobby{Host: NoHost, Players: []LobbyPlayer{{0, "a", true}, {7, "bob", false}}}, DecodeLobby)
+	roundTrip(t, RoundStart{Round: 2, Countdown: 3 * time.Second, Duration: 20 * time.Second, Text: "the quick fox"}, DecodeRoundStart)
+	roundTrip(t, Progress{Round: 1, Elapsed: 1234 * time.Millisecond, Players: []PlayerProgress{{0, 40, 87}, {5, 12, 30}}}, DecodeProgress)
+	roundTrip(t, RoundEnd{Round: 4, Players: []RoundResult{{1, 300, 120, false}, {2, 10, 9, true}}}, DecodeRoundEnd)
+	roundTrip(t, GameOver{4, 1, 0}, DecodeGameOver)
+	roundTrip(t, Error("room not found"), DecodeError)
+	roundTrip(t, Pong(42), DecodePong)
+	roundTrip(t, Disqualified(2), DecodeDisqualified)
+}
+
+// The web client mirrors this layout by hand, so pin it byte for byte.
+func TestWireLayout(t *testing.T) {
+	cases := []struct {
+		name string
+		got  []byte
+		want []byte
+	}{
+		{"join", Join{Mode: ModeQuick, Name: "ab", Code: ""}.Encode(),
+			[]byte{CJoin, 0, 2, 'a', 'b', 0}},
+		{"keys", Keys{{DtMs: 0x0102, Char: 'x'}}.Encode(),
+			[]byte{CKeys, 1, 0x02, 0x01, 'x'}},
+		{"progress", Progress{Round: 3, Elapsed: 0x0104 * time.Millisecond, Players: []PlayerProgress{{9, 0x0201, 0x0050}}}.Encode(),
+			[]byte{SProgress, 3, 0x04, 0x01, 1, 9, 0x01, 0x02, 0x50, 0x00}},
+		{"round end", RoundEnd{Round: 1, Players: []RoundResult{{2, 5, 6, true}}}.Encode(),
+			[]byte{SRoundEnd, 1, 1, 2, 5, 0, 6, 0, 1}},
+		{"start", Start{}.Encode(), []byte{CStart}},
+	}
+	for _, c := range cases {
+		if !bytes.Equal(c.got, c.want) {
+			t.Errorf("%s = % x, want % x", c.name, c.got, c.want)
+		}
+	}
+}
+
+func TestDecodeRejectsTheWrongTypeAndOversizedBatches(t *testing.T) {
+	if _, ok := DecodeWelcome(Pong(1).Encode()); ok {
+		t.Error("decoded a Pong as a Welcome")
+	}
+	if _, ok := DecodeJoin(nil); ok {
+		t.Error("decoded an empty frame")
+	}
+	big := []byte{CKeys, MaxKeysPerBatch + 1}
+	big = append(big, make([]byte, 3*(MaxKeysPerBatch+1))...)
+	if _, ok := DecodeKeys(big); ok {
+		t.Error("accepted a batch over MaxKeysPerBatch")
+	}
+}
+
+func TestEncodeClampsWhatTheWireCannotHold(t *testing.T) {
+	long := strings.Repeat("n", 300)
+	if m, _ := DecodeError(Error(long).Encode()); len(m) != 255 {
+		t.Errorf("str8 kept %d bytes, want 255", len(m))
+	}
+	if m, _ := DecodeRoundStart(RoundStart{Countdown: -time.Second, Duration: 2 * time.Minute}.Encode()); m.Countdown != 0 || m.Duration != 65535*time.Millisecond {
+		t.Errorf("durations = %v, %v; want 0 and 65.535s", m.Countdown, m.Duration)
+	}
+	if m, _ := DecodeKeys(make(Keys, MaxKeysPerBatch+10).Encode()); len(m) != MaxKeysPerBatch {
+		t.Errorf("batch kept %d keys, want %d", len(m), MaxKeysPerBatch)
+	}
+}

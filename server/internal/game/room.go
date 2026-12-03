@@ -69,8 +69,8 @@ var (
 )
 
 const (
-	noHost          uint8 = 255 // host id sent for quick-play rooms
-	maxJoinsPerRoom       = 254 // player ids are one byte
+	noHost          = protocol.NoHost // hostID of quick-play rooms
+	maxJoinsPerRoom = 254             // player ids are one byte
 )
 
 type phase uint8
@@ -159,6 +159,8 @@ type Room struct {
 	eliminated []uint8 // in elimination order, worst first
 	dirty      bool
 	timer      *time.Timer
+
+	progressRows []protocol.PlayerProgress // scratch for broadcastProgress
 }
 
 func newRoom(h *Hub, code string, quick bool) *Room {
@@ -198,7 +200,7 @@ func (r *Room) Join(c *Client, name string) (uint8, error) {
 }
 
 func (r *Room) Leave(c *Client) { r.post(event{kind: evLeave, c: c}) }
-func (r *Room) Keys(c *Client, keys []protocol.Key) {
+func (r *Room) Keys(c *Client, keys protocol.Keys) {
 	r.post(event{kind: evKeys, c: c, keys: keys, at: time.Now()})
 }
 func (r *Room) Start(c *Client)              { r.post(event{kind: evStart, c: c}) }
@@ -251,7 +253,7 @@ func (r *Room) handle(ev event, now time.Time) {
 	case evStart:
 		r.start(ev.c)
 	case evPing:
-		ev.c.Send(protocol.Pong(ev.nonce))
+		ev.c.Send(protocol.Pong(ev.nonce).Encode())
 	}
 }
 
@@ -274,11 +276,7 @@ func (r *Room) join(c *Client, name string) (uint8, error) {
 		r.hostID = p.id
 	}
 
-	w := protocol.NewWriter(protocol.SWelcome, 16)
-	w.U8(p.id)
-	w.Str8(r.Code)
-	w.U8(uint8(r.cfg.MaxPlayers))
-	c.Send(w.B)
+	c.Send(protocol.Welcome{You: p.id, Code: r.Code, MaxPlayers: uint8(r.cfg.MaxPlayers)}.Encode())
 	r.broadcastLobby()
 
 	if r.quick {
@@ -342,9 +340,9 @@ func (r *Room) start(c *Client) {
 	case p == nil || r.phase != phaseLobby:
 		return
 	case r.quick || p.id != r.hostID:
-		c.Send(protocol.Error("only the host can start the game"))
+		c.Send(protocol.Error("only the host can start the game").Encode())
 	case len(r.players) < r.cfg.MinPlayers:
-		c.Send(protocol.Error("not enough players"))
+		c.Send(protocol.Error("not enough players").Encode())
 	default:
 		r.startGame()
 	}
@@ -469,12 +467,12 @@ func (r *Room) startRound() {
 	r.roundStart = time.Now().Add(r.cfg.Countdown)
 	r.dirty = false
 
-	w := protocol.NewWriter(protocol.SRoundStart, 8+len(r.text))
-	w.U8(uint8(r.round))
-	w.U16(uint16(r.cfg.Countdown.Milliseconds()))
-	w.U16(uint16(r.cfg.RoundDuration.Milliseconds()))
-	w.Str16(r.text)
-	r.broadcast(w.B)
+	r.broadcast(protocol.RoundStart{
+		Round:     uint8(r.round),
+		Countdown: r.cfg.Countdown,
+		Duration:  r.cfg.RoundDuration,
+		Text:      string(r.text),
+	}.Encode())
 	r.setTimer(r.cfg.Countdown)
 }
 
@@ -527,20 +525,13 @@ func (r *Room) endRound(now time.Time) {
 		r.eliminated = append(r.eliminated, contenders[i].id)
 	}
 
-	w := protocol.NewWriter(protocol.SRoundEnd, 3+len(alive)*6)
-	w.U8(uint8(r.round))
-	w.U8(uint8(len(alive)))
-	for _, p := range alive {
-		w.U8(p.id)
-		w.U16(uint16(p.correct))
-		w.U16(r.wpm(p, now))
-		if p.alive {
-			w.U8(0)
-		} else {
-			w.U8(1)
+	end := protocol.RoundEnd{Round: uint8(r.round), Players: make([]protocol.RoundResult, len(alive))}
+	for i, p := range alive {
+		end.Players[i] = protocol.RoundResult{
+			ID: p.id, Progress: uint16(p.correct), WPM: r.wpm(p, now), Eliminated: !p.alive,
 		}
 	}
-	r.broadcast(w.B)
+	r.broadcast(end.Encode())
 	r.broadcastLobby()
 
 	if r.aliveCount() <= 1 {
@@ -563,12 +554,7 @@ func (r *Room) gameOver() {
 		order = append(order, r.eliminated[i])
 	}
 
-	w := protocol.NewWriter(protocol.SGameOver, 2+len(order))
-	w.U8(uint8(len(order)))
-	for _, id := range order {
-		w.U8(id)
-	}
-	r.broadcast(w.B)
+	r.broadcast(protocol.GameOver(order).Encode())
 
 	stats.GamesPlayed.Add(1)
 	if r.hub.OnResult != nil {
@@ -657,7 +643,7 @@ func (r *Room) knockOut(p *player, f anticheat.Flag) {
 	r.eliminated = append(r.eliminated, p.id)
 	stats.Disqualified[f.Reason].Add(1)
 	if p.connected {
-		p.c.Send(protocol.Disqualified(uint8(f.Reason)))
+		p.c.Send(protocol.Disqualified(f.Reason).Encode())
 	}
 }
 
@@ -672,19 +658,11 @@ func (r *Room) broadcast(msg []byte) {
 }
 
 func (r *Room) broadcastLobby() {
-	w := protocol.NewWriter(protocol.SLobby, 3+len(r.players)*12)
-	w.U8(r.hostID)
-	w.U8(uint8(len(r.players)))
-	for _, p := range r.players {
-		w.U8(p.id)
-		w.Str8(p.name)
-		if p.alive {
-			w.U8(1)
-		} else {
-			w.U8(0)
-		}
+	lobby := protocol.Lobby{Host: r.hostID, Players: make([]protocol.LobbyPlayer, len(r.players))}
+	for i, p := range r.players {
+		lobby.Players[i] = protocol.LobbyPlayer{ID: p.id, Name: p.name, Alive: p.alive}
 	}
-	r.broadcast(w.B)
+	r.broadcast(lobby.Encode())
 }
 
 // broadcastProgress sends one combined progress frame per tick, and only when
@@ -694,19 +672,14 @@ func (r *Room) broadcastProgress(now time.Time) {
 		return
 	}
 	r.dirty = false
-	n := r.aliveCount()
-	w := protocol.NewWriter(protocol.SProgress, 5+n*5)
-	w.U8(uint8(r.round))
-	w.U16(uint16(now.Sub(r.roundStart).Milliseconds()))
-	w.U8(uint8(n))
+	rows := r.progressRows[:0] // reused every tick
 	for _, p := range r.players {
 		if p.alive {
-			w.U8(p.id)
-			w.U16(uint16(p.correct))
-			w.U16(r.wpm(p, now))
+			rows = append(rows, protocol.PlayerProgress{ID: p.id, Progress: uint16(p.correct), WPM: r.wpm(p, now)})
 		}
 	}
-	r.broadcast(w.B)
+	r.progressRows = rows
+	r.broadcast(protocol.Progress{Round: uint8(r.round), Elapsed: now.Sub(r.roundStart), Players: rows}.Encode())
 }
 
 // --- helpers ---

@@ -1,25 +1,36 @@
 // Package protocol defines the binary wire format between clients and game
 // nodes. Every message is one WebSocket binary frame whose first byte is the
-// message type. Integers are little-endian. Strings are length-prefixed UTF-8
-// (str8: u8 length, str16: u16 length).
+// message type (see TypeOf). Integers are little-endian. Strings are
+// length-prefixed UTF-8 (str8: u8 length, str16: u16 length).
+//
+// Each message has a Go type with an Encode method that returns a complete
+// frame, and a Decode function that parses one. Callers never see the byte
+// layout, so a message can change shape here without touching them.
 //
 // Keep this file in sync with web/src/lib/protocol.ts.
 package protocol
 
-import "encoding/binary"
+import "time"
 
-// Client -> server.
+// Client -> server message types.
 const (
-	// Join: [u8 mode][str8 name][str8 code]
-	CJoin byte = 0x01
-	// Keys: [u8 n] then n x ([u16 dtMs][u8 char]). char 0x08 is backspace.
-	// dtMs is the client-measured gap since the previous key, kept for
-	// timing-based anti-cheat.
-	CKeys byte = 0x02
-	// Start: host asks to start a private lobby. No payload.
-	CStart byte = 0x03
-	// Ping: [u32 nonce]
-	CPing byte = 0x04
+	CJoin  byte = 0x01 // Join
+	CKeys  byte = 0x02 // Keys
+	CStart byte = 0x03 // Start
+	CPing  byte = 0x04 // Ping
+)
+
+// Server -> client message types.
+const (
+	SWelcome      byte = 0x81 // Welcome
+	SLobby        byte = 0x82 // Lobby
+	SRoundStart   byte = 0x83 // RoundStart
+	SProgress     byte = 0x84 // Progress
+	SRoundEnd     byte = 0x85 // RoundEnd
+	SGameOver     byte = 0x86 // GameOver
+	SError        byte = 0x87 // Error
+	SPong         byte = 0x88 // Pong
+	SDisqualified byte = 0x89 // Disqualified
 )
 
 // Join modes.
@@ -29,154 +40,323 @@ const (
 	ModeJoin   byte = 2
 )
 
-// Server -> client.
-const (
-	// Welcome: [u8 yourId][str8 code][u8 maxPlayers]
-	SWelcome byte = 0x81
-	// Lobby: [u8 hostId][u8 n] then n x ([u8 id][str8 name][u8 alive])
-	SLobby byte = 0x82
-	// RoundStart: [u8 round][u16 countdownMs][u16 durationMs][str16 text]
-	SRoundStart byte = 0x83
-	// Progress: [u8 round][u16 elapsedMs][u8 n] then n x ([u8 id][u16 progress][u16 wpm])
-	SProgress byte = 0x84
-	// RoundEnd: [u8 round][u8 n] then n x ([u8 id][u16 progress][u16 wpm][u8 eliminated])
-	SRoundEnd byte = 0x85
-	// GameOver: [u8 n] then n x [u8 id], first place first.
-	SGameOver byte = 0x86
-	// Error: [str8 message]
-	SError byte = 0x87
-	// Pong: [u32 nonce]
-	SPong byte = 0x88
-	// Disqualified: [u8 reason] (see anticheat.Reason). Sent only to the
-	// player who was disqualified; everyone else sees them eliminated.
-	SDisqualified byte = 0x89
-)
-
-// Backspace is the char value for a deleted character in a Keys batch.
+// Backspace is the Char of a key that deletes the previous character.
 const Backspace byte = 0x08
 
 // MaxKeysPerBatch bounds a single Keys message.
 const MaxKeysPerBatch = 64
 
-// Key is one keystroke from a Keys batch.
+// TypeOf returns a frame's message type, or 0 for an empty frame.
+func TypeOf(frame []byte) byte {
+	if len(frame) == 0 {
+		return 0
+	}
+	return frame[0]
+}
+
+// payload returns a reader over frame's payload if frame has type typ.
+func payload(frame []byte, typ byte) *reader {
+	if TypeOf(frame) != typ {
+		return &reader{bad: true}
+	}
+	return &reader{b: frame[1:]}
+}
+
+// ---------------------------------------------------------------------------
+// Client -> server
+
+// Join asks to enter a room. Layout: [u8 mode][str8 name][str8 code].
+type Join struct {
+	Mode byte // ModeQuick, ModeCreate or ModeJoin
+	Name string
+	Code string // room code, for ModeJoin
+}
+
+func (m Join) Encode() []byte {
+	w := newWriter(CJoin, 3+len(m.Name)+len(m.Code))
+	w.u8(m.Mode)
+	w.str8(m.Name)
+	w.str8(m.Code)
+	return w.b
+}
+
+func DecodeJoin(frame []byte) (Join, bool) {
+	r := payload(frame, CJoin)
+	m := Join{Mode: r.u8(), Name: r.str8(), Code: r.str8()}
+	return m, r.ok()
+}
+
+// Key is one keystroke. DtMs is the client-measured gap since the previous
+// key, used by the anti-cheat.
 type Key struct {
 	DtMs uint16
-	Char byte
+	Char byte // Backspace deletes
 }
 
-// Writer appends encoded values to a byte slice.
-type Writer struct{ B []byte }
+// Keys is a batch of keystrokes. Layout: [u8 n] n x ([u16 dtMs][u8 char]).
+type Keys []Key
 
-func NewWriter(msgType byte, sizeHint int) *Writer {
-	b := make([]byte, 1, sizeHint)
-	b[0] = msgType
-	return &Writer{B: b}
-}
-
-func (w *Writer) U8(v uint8)   { w.B = append(w.B, v) }
-func (w *Writer) U16(v uint16) { w.B = binary.LittleEndian.AppendUint16(w.B, v) }
-func (w *Writer) U32(v uint32) { w.B = binary.LittleEndian.AppendUint32(w.B, v) }
-
-func (w *Writer) Str8(s string) {
-	if len(s) > 255 {
-		s = s[:255]
+func (m Keys) Encode() []byte {
+	m = m[:min(len(m), MaxKeysPerBatch)]
+	w := newWriter(CKeys, 2+len(m)*3)
+	w.u8(uint8(len(m)))
+	for _, k := range m {
+		w.u16(k.DtMs)
+		w.u8(k.Char)
 	}
-	w.B = append(w.B, byte(len(s)))
-	w.B = append(w.B, s...)
+	return w.b
 }
 
-func (w *Writer) Str16(s []byte) {
-	if len(s) > 65535 {
-		s = s[:65535]
-	}
-	w.U16(uint16(len(s)))
-	w.B = append(w.B, s...)
-}
-
-// Reader decodes values from a byte slice. After any short read, Ok reports
-// false and every later read returns zero values.
-type Reader struct {
-	b   []byte
-	bad bool
-}
-
-func NewReader(b []byte) *Reader { return &Reader{b: b} }
-
-func (r *Reader) Ok() bool { return !r.bad }
-
-func (r *Reader) take(n int) []byte {
-	if r.bad || len(r.b) < n {
-		r.bad = true
-		return nil
-	}
-	v := r.b[:n]
-	r.b = r.b[n:]
-	return v
-}
-
-func (r *Reader) U8() uint8 {
-	if b := r.take(1); b != nil {
-		return b[0]
-	}
-	return 0
-}
-
-func (r *Reader) U16() uint16 {
-	if b := r.take(2); b != nil {
-		return binary.LittleEndian.Uint16(b)
-	}
-	return 0
-}
-
-func (r *Reader) U32() uint32 {
-	if b := r.take(4); b != nil {
-		return binary.LittleEndian.Uint32(b)
-	}
-	return 0
-}
-
-func (r *Reader) Str8() string {
-	n := int(r.U8())
-	if b := r.take(n); b != nil {
-		return string(b)
-	}
-	return ""
-}
-
-func (r *Reader) Str16() string {
-	n := int(r.U16())
-	if b := r.take(n); b != nil {
-		return string(b)
-	}
-	return ""
-}
-
-// DecodeKeys parses the payload of a Keys message (after the type byte).
-func DecodeKeys(r *Reader) ([]Key, bool) {
-	n := int(r.U8())
-	if n > MaxKeysPerBatch {
+// DecodeKeys fails on a batch longer than MaxKeysPerBatch.
+func DecodeKeys(frame []byte) (Keys, bool) {
+	r := payload(frame, CKeys)
+	n := int(r.u8())
+	if !r.ok() || n > MaxKeysPerBatch {
 		return nil, false
 	}
-	keys := make([]Key, n)
+	keys := make(Keys, n)
 	for i := range keys {
-		keys[i].DtMs = r.U16()
-		keys[i].Char = r.U8()
+		keys[i] = Key{DtMs: r.u16(), Char: r.u8()}
 	}
-	return keys, r.Ok()
+	return keys, r.ok()
 }
 
-// Simple fixed messages.
+// Start is the host asking to start a private room. No payload.
+type Start struct{}
 
-func Error(msg string) []byte {
-	w := NewWriter(SError, 2+len(msg))
-	w.Str8(msg)
-	return w.B
+func (Start) Encode() []byte { return []byte{CStart} }
+
+// Ping asks the room to echo Nonce back in a Pong. Layout: [u32 nonce].
+type Ping uint32
+
+func (m Ping) Encode() []byte {
+	w := newWriter(CPing, 5)
+	w.u32(uint32(m))
+	return w.b
 }
 
-func Disqualified(reason uint8) []byte { return []byte{SDisqualified, reason} }
+func DecodePing(frame []byte) (Ping, bool) {
+	r := payload(frame, CPing)
+	return Ping(r.u32()), r.ok()
+}
 
-func Pong(nonce uint32) []byte {
-	w := NewWriter(SPong, 5)
-	w.U32(nonce)
-	return w.B
+// ---------------------------------------------------------------------------
+// Server -> client
+
+// Welcome confirms a join. Layout: [u8 yourId][str8 code][u8 maxPlayers].
+type Welcome struct {
+	You        uint8
+	Code       string
+	MaxPlayers uint8
+}
+
+func (m Welcome) Encode() []byte {
+	w := newWriter(SWelcome, 4+len(m.Code))
+	w.u8(m.You)
+	w.str8(m.Code)
+	w.u8(m.MaxPlayers)
+	return w.b
+}
+
+func DecodeWelcome(frame []byte) (Welcome, bool) {
+	r := payload(frame, SWelcome)
+	m := Welcome{You: r.u8(), Code: r.str8(), MaxPlayers: r.u8()}
+	return m, r.ok()
+}
+
+// NoHost is Lobby.Host for rooms without a host (quick play).
+const NoHost uint8 = 255
+
+// Lobby lists everyone in the room.
+// Layout: [u8 hostId][u8 n] n x ([u8 id][str8 name][u8 alive]).
+type Lobby struct {
+	Host    uint8 // NoHost in quick play
+	Players []LobbyPlayer
+}
+
+type LobbyPlayer struct {
+	ID    uint8
+	Name  string
+	Alive bool
+}
+
+func (m Lobby) Encode() []byte {
+	w := newWriter(SLobby, 3+len(m.Players)*12)
+	w.u8(m.Host)
+	w.u8(uint8(len(m.Players)))
+	for _, p := range m.Players {
+		w.u8(p.ID)
+		w.str8(p.Name)
+		w.bool(p.Alive)
+	}
+	return w.b
+}
+
+func DecodeLobby(frame []byte) (Lobby, bool) {
+	r := payload(frame, SLobby)
+	m := Lobby{Host: r.u8()}
+	m.Players = make([]LobbyPlayer, r.u8())
+	for i := range m.Players {
+		m.Players[i] = LobbyPlayer{ID: r.u8(), Name: r.str8(), Alive: r.bool()}
+	}
+	return m, r.ok()
+}
+
+// RoundStart announces a round and its text. Typing opens after Countdown.
+// Layout: [u8 round][u16 countdownMs][u16 durationMs][str16 text].
+type RoundStart struct {
+	Round     uint8
+	Countdown time.Duration // millisecond precision on the wire
+	Duration  time.Duration
+	Text      string
+}
+
+func (m RoundStart) Encode() []byte {
+	w := newWriter(SRoundStart, 8+len(m.Text))
+	w.u8(m.Round)
+	w.ms(m.Countdown)
+	w.ms(m.Duration)
+	w.str16(m.Text)
+	return w.b
+}
+
+func DecodeRoundStart(frame []byte) (RoundStart, bool) {
+	r := payload(frame, SRoundStart)
+	m := RoundStart{Round: r.u8(), Countdown: r.ms(), Duration: r.ms(), Text: r.str16()}
+	return m, r.ok()
+}
+
+// Progress is the live standing of every player still in the round, sent
+// several times a second.
+// Layout: [u8 round][u16 elapsedMs][u8 n] n x ([u8 id][u16 progress][u16 wpm]).
+type Progress struct {
+	Round   uint8
+	Elapsed time.Duration // since typing opened; millisecond precision
+	Players []PlayerProgress
+}
+
+type PlayerProgress struct {
+	ID       uint8
+	Progress uint16 // correctly typed characters
+	WPM      uint16
+}
+
+func (m Progress) Encode() []byte {
+	w := newWriter(SProgress, 5+len(m.Players)*5)
+	w.u8(m.Round)
+	w.ms(m.Elapsed)
+	w.u8(uint8(len(m.Players)))
+	for _, p := range m.Players {
+		w.u8(p.ID)
+		w.u16(p.Progress)
+		w.u16(p.WPM)
+	}
+	return w.b
+}
+
+func DecodeProgress(frame []byte) (Progress, bool) {
+	r := payload(frame, SProgress)
+	m := Progress{Round: r.u8(), Elapsed: r.ms()}
+	m.Players = make([]PlayerProgress, r.u8())
+	for i := range m.Players {
+		m.Players[i] = PlayerProgress{ID: r.u8(), Progress: r.u16(), WPM: r.u16()}
+	}
+	return m, r.ok()
+}
+
+// RoundEnd is the final standing of a round and who was eliminated.
+// Layout: [u8 round][u8 n] n x ([u8 id][u16 progress][u16 wpm][u8 eliminated]).
+type RoundEnd struct {
+	Round   uint8
+	Players []RoundResult
+}
+
+type RoundResult struct {
+	ID         uint8
+	Progress   uint16
+	WPM        uint16
+	Eliminated bool
+}
+
+func (m RoundEnd) Encode() []byte {
+	w := newWriter(SRoundEnd, 3+len(m.Players)*6)
+	w.u8(m.Round)
+	w.u8(uint8(len(m.Players)))
+	for _, p := range m.Players {
+		w.u8(p.ID)
+		w.u16(p.Progress)
+		w.u16(p.WPM)
+		w.bool(p.Eliminated)
+	}
+	return w.b
+}
+
+func DecodeRoundEnd(frame []byte) (RoundEnd, bool) {
+	r := payload(frame, SRoundEnd)
+	m := RoundEnd{Round: r.u8()}
+	m.Players = make([]RoundResult, r.u8())
+	for i := range m.Players {
+		m.Players[i] = RoundResult{ID: r.u8(), Progress: r.u16(), WPM: r.u16(), Eliminated: r.bool()}
+	}
+	return m, r.ok()
+}
+
+// GameOver lists player ids by final place, winner first.
+// Layout: [u8 n] n x [u8 id].
+type GameOver []uint8
+
+func (m GameOver) Encode() []byte {
+	w := newWriter(SGameOver, 2+len(m))
+	w.u8(uint8(len(m)))
+	w.b = append(w.b, m...)
+	return w.b
+}
+
+func DecodeGameOver(frame []byte) (GameOver, bool) {
+	r := payload(frame, SGameOver)
+	m := make(GameOver, r.u8())
+	for i := range m {
+		m[i] = r.u8()
+	}
+	return m, r.ok()
+}
+
+// Error is a message to show the player. Layout: [str8 message].
+type Error string
+
+func (m Error) Encode() []byte {
+	w := newWriter(SError, 2+len(m))
+	w.str8(string(m))
+	return w.b
+}
+
+func DecodeError(frame []byte) (Error, bool) {
+	r := payload(frame, SError)
+	return Error(r.str8()), r.ok()
+}
+
+// Pong echoes a Ping's nonce. Layout: [u32 nonce].
+type Pong uint32
+
+func (m Pong) Encode() []byte {
+	w := newWriter(SPong, 5)
+	w.u32(uint32(m))
+	return w.b
+}
+
+func DecodePong(frame []byte) (Pong, bool) {
+	r := payload(frame, SPong)
+	return Pong(r.u32()), r.ok()
+}
+
+// Disqualified tells a player the anti-cheat removed them, and why (an
+// anticheat.Reason). Only that player receives it; everyone else sees them
+// eliminated. Layout: [u8 reason].
+type Disqualified uint8
+
+func (m Disqualified) Encode() []byte { return []byte{SDisqualified, uint8(m)} }
+
+func DecodeDisqualified(frame []byte) (Disqualified, bool) {
+	r := payload(frame, SDisqualified)
+	return Disqualified(r.u8()), r.ok()
 }

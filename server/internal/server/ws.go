@@ -64,21 +64,20 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 		if typ != websocket.MessageBinary || len(data) == 0 {
 			continue
 		}
-		rd := protocol.NewReader(data[1:])
-		switch data[0] {
+		switch protocol.TypeOf(data) {
 		case protocol.CJoin:
-			mode, name, code := rd.U8(), cleanName(rd.Str8()), strings.ToUpper(rd.Str8())
-			if !rd.Ok() {
+			m, ok := protocol.DecodeJoin(data)
+			if !ok {
 				return
 			}
 			if room != nil {
 				room.Leave(c)
 				room = nil
 			}
-			room = s.join(c, mode, name, code)
+			room = s.join(c, m.Mode, cleanName(m.Name), strings.ToUpper(m.Code))
 
 		case protocol.CKeys:
-			keys, ok := protocol.DecodeKeys(rd)
+			keys, ok := protocol.DecodeKeys(data)
 			if !ok {
 				return // malformed: drop the connection
 			}
@@ -92,11 +91,14 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			}
 
 		case protocol.CPing:
-			nonce := rd.U32()
+			nonce, ok := protocol.DecodePing(data)
+			if !ok {
+				return
+			}
 			if room != nil {
-				room.Ping(c, nonce) // round-trips through the room loop, so it measures room latency
+				room.Ping(c, uint32(nonce)) // round-trips through the room loop, so it measures room latency
 			} else {
-				c.Send(protocol.Pong(nonce))
+				c.Send(protocol.Pong(nonce).Encode())
 			}
 
 		default:
@@ -118,11 +120,11 @@ func (s *Server) join(c *game.Client, mode byte, name, code string) *game.Room {
 		case protocol.ModeJoin:
 			room = s.Hub.FindRoom(code)
 			if room == nil {
-				c.Send(protocol.Error("room not found"))
+				c.Send(protocol.Error("room not found").Encode())
 				return nil
 			}
 		default:
-			c.Send(protocol.Error("bad join mode"))
+			c.Send(protocol.Error("bad join mode").Encode())
 			return nil
 		}
 		_, err := room.Join(c, name)
@@ -130,11 +132,11 @@ func (s *Server) join(c *game.Client, mode byte, name, code string) *game.Room {
 			return room
 		}
 		if mode != protocol.ModeQuick {
-			c.Send(protocol.Error(err.Error()))
+			c.Send(protocol.Error(err.Error()).Encode())
 			return nil
 		}
 	}
-	c.Send(protocol.Error("could not find a game, try again"))
+	c.Send(protocol.Error("could not find a game, try again").Encode())
 	return nil
 }
 
