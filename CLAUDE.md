@@ -37,6 +37,8 @@ Designs: [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md),
 ```bash
 cd server && gofmt -l . && go vet ./... && go test -race ./...
 ```
+Database tests skip without `LASTKEY_TEST_DATABASE_URL` (see the README); set
+it when a change touches SQL or migrations.
 ```bash
 cd web && npm run check && npm run build
 ```

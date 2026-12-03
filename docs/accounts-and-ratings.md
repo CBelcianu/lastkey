@@ -1,7 +1,7 @@
 # Accounts and ratings: design
 
-Status: **in progress.** Step 1 of the build order (the `rating` package) is
-built; the rest is proposed. Hosting context (Neon Postgres, Google
+Status: **in progress.** Steps 1 and 2 of the build order (the `rating` and
+`db` packages) are built; the rest is proposed. Hosting context (Neon Postgres, Google
 sign-in, secrets) is in [hosting-handoff.md](hosting-handoff.md).
 
 ## Goals
@@ -252,7 +252,18 @@ they can't impersonate a username.
 ## 4. Data model
 
 Plain Postgres (no Neon-specific features), migrations as numbered SQL files
-embedded in the binary and applied at startup.
+embedded in the binary and applied at startup (`server/internal/db`):
+
+- All pending migrations apply in **one transaction** under an advisory lock,
+  so a failed migration leaves nothing behind and game nodes starting at
+  the same time don't race. (So: no `CREATE INDEX CONCURRENTLY`.)
+- An older build starts against a database migrated by a newer one, so a
+  rollback is just deploying the previous release. Migrations must stay
+  backward compatible for that: add columns and tables; drop them a release
+  later.
+- Until launch, `0001` can still be edited in place; after that, every change
+  is a new numbered file.
+- Tests get a fresh, migrated database each from `dbtest.New`.
 
 ```sql
 CREATE TABLE users (
@@ -412,8 +423,8 @@ Each step is shippable on its own.
 
 1. **Done.** `rating` package: `Model`, `Mode`, registry, OpenSkill model and
    its tests; `royale` registered in `rating/modes`.
-2. `db` package: connection pool (`pgx`) and embedded migrations; Postgres
-   in a container for tests.
+2. **Done.** `db` package: connection pool (`pgx`) and embedded migrations;
+   Postgres for tests through `dbtest`.
 3. `results`: unrated history first, then ratings, then the read endpoints.
    Game IDs in `GameOver`.
 4. `accounts`: Google sign-in, sessions, usernames, and the database-down

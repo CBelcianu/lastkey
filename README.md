@@ -15,6 +15,7 @@ server/                       Go game node
   internal/protocol/          binary wire format (mirrored in web/src/lib/protocol.ts)
   internal/game/              rooms, hub, scoring, elimination
   internal/rating/            rating models per game mode (OpenSkill); modes register in rating/modes
+  internal/db/                Postgres connection pool and embedded schema migrations
   internal/server/            WebSocket connection handling
 web/                          Svelte 5 + Vite client
 ```
@@ -43,6 +44,17 @@ Tests:
 
 ```bash
 cd server && go test -race ./...
+```
+
+Database tests are skipped unless `LASTKEY_TEST_DATABASE_URL` points at a
+Postgres server; each test creates and drops its own database there:
+
+```bash
+docker run -d --rm --name lastkey-pg -p 55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine
+```
+
+```bash
+cd server && LASTKEY_TEST_DATABASE_URL=postgres://postgres@localhost:55432/postgres go test -race ./...
 ```
 
 ## Load testing

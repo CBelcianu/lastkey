@@ -43,6 +43,10 @@ backups and upgrades, and the server would no longer be disposable); SQLite
   DigitalOcean Managed Postgres instead is `pg_dump`, restore, and a new
   connection string. Move when the free limits or the wake-up delay start to
   matter.
+- **Use the direct connection string,** not the pooled one (host without
+  `-pooler`). The game node holds at most 4 connections, and migrations take
+  an advisory lock that a transaction pooler can't hold. Idle connections
+  close after a minute, so an idle game node holds no connections.
 - **Stay portable:** no Neon-specific features (branching, its serverless
   driver, its auth); connect with a standard Postgres driver.
 - **Created by hand for now.** The Neon project is set up once in Neon's
