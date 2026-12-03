@@ -1,6 +1,7 @@
 # Accounts and ratings: design
 
-Status: **proposed, not built.** Hosting context (Neon Postgres, Google
+Status: **in progress.** Step 1 of the build order (the `rating` package) is
+built; the rest is proposed. Hosting context (Neon Postgres, Google
 sign-in, secrets) is in [hosting-handoff.md](hosting-handoff.md).
 
 ## Goals
@@ -152,7 +153,11 @@ approximation; the open alternative to Microsoft's TrueSkill).
 - **We implement it ourselves** in `rating/openskill.go` (around 100 lines for
   free-for-all games of individual players). The only Go library found is
   small and little used. Correctness is pinned by tests whose expected values
-  come from the reference Python `openskill` package.
+  come from the reference Python `openskill` package (6.2.0, default
+  settings): 38 games including ties, 16 players, uneven skill and a chain
+  of 30 games. `rating/testdata/gen_openskill.py` regenerates them.
+- Like the reference, it adds `tau` (25/300) to sigma before each game, so a
+  regular player's rating can still move instead of freezing.
 - **Leaderboard score:** `mu - 3*sigma`. It rises as the system grows
   confident, so ranking by it keeps lucky newcomers off the top.
 - **Displayed rating:** `round(1500 + 60 * (mu - 25))`, so a new player shows
@@ -405,7 +410,8 @@ header, in addition to `SameSite=Lax`, to block cross-site request forgery.
 
 Each step is shippable on its own.
 
-1. `rating` package: `Model`, `Mode`, registry, OpenSkill model and its tests.
+1. **Done.** `rating` package: `Model`, `Mode`, registry, OpenSkill model and
+   its tests; `royale` registered in `rating/modes`.
 2. `db` package: connection pool (`pgx`) and embedded migrations; Postgres
    in a container for tests.
 3. `results`: unrated history first, then ratings, then the read endpoints.

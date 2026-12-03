@@ -14,6 +14,7 @@ server/                       Go game node
   cmd/loadbot/                load generator: thousands of simulated typists
   internal/protocol/          binary wire format (mirrored in web/src/lib/protocol.ts)
   internal/game/              rooms, hub, scoring, elimination
+  internal/rating/            rating models per game mode (OpenSkill); modes register in rating/modes
   internal/server/            WebSocket connection handling
 web/                          Svelte 5 + Vite client
 ```
@@ -135,7 +136,9 @@ Neon's free Postgres tier; sign-in is with Google. See
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
-- Accounts, OpenSkill ratings, match history (Postgres), fed from `OnResult`.
+- Accounts, saved ratings and match history (Postgres), fed from `OnResult`.
+  The rating math is built (`internal/rating`); see
+  [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
 - Cross-game anti-cheat signals (speed jumps against rating history) and a
   review queue for flagged games.
 - Mobile keyboard input.
