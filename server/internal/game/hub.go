@@ -1,8 +1,11 @@
 package game
 
 import (
+	"errors"
 	"math/rand/v2"
 	"sync"
+
+	"github.com/CBelcianu/lastkey/server/internal/protocol"
 )
 
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ" // no I or O
@@ -26,8 +29,53 @@ func NewHub(cfg Config) *Hub {
 	return &Hub{cfg: cfg, rooms: make(map[string]*Room)}
 }
 
-// QuickRoom returns a quick-play lobby that is accepting players.
-func (h *Hub) QuickRoom() *Room {
+var (
+	ErrRoomNotFound = errors.New("room not found")
+	ErrBadJoinMode  = errors.New("bad join mode")
+	ErrNoQuickRoom  = errors.New("could not find a game, try again")
+)
+
+// quickJoinAttempts bounds retries when quick-play lobbies keep filling up
+// between being picked and being joined.
+const quickJoinAttempts = 5
+
+// Join places c in a room as name and returns the room. Quick play picks an
+// open lobby (opening one if needed); create opens a private room with c as
+// host; join enters the private room with the given code. The error's text
+// is meant for the player.
+func (h *Hub) Join(c *Client, mode byte, name, code string) (*Room, error) {
+	switch mode {
+	case protocol.ModeQuick:
+		// A lobby can fill or start after quickRoom picks it; pick again.
+		for range quickJoinAttempts {
+			room := h.quickRoom()
+			if _, err := room.Join(c, name); err == nil {
+				return room, nil
+			}
+		}
+		return nil, ErrNoQuickRoom
+	case protocol.ModeCreate:
+		return joinRoom(h.createRoom(), c, name)
+	case protocol.ModeJoin:
+		room := h.findRoom(code)
+		if room == nil {
+			return nil, ErrRoomNotFound
+		}
+		return joinRoom(room, c, name)
+	default:
+		return nil, ErrBadJoinMode
+	}
+}
+
+func joinRoom(room *Room, c *Client, name string) (*Room, error) {
+	if _, err := room.Join(c, name); err != nil {
+		return nil, err
+	}
+	return room, nil
+}
+
+// quickRoom returns a quick-play lobby that is accepting players.
+func (h *Hub) quickRoom() *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.quick == nil || !h.quick.accepting.Load() {
@@ -36,15 +84,15 @@ func (h *Hub) QuickRoom() *Room {
 	return h.quick
 }
 
-// CreateRoom opens a private lobby; its first player becomes host.
-func (h *Hub) CreateRoom() *Room {
+// createRoom opens a private lobby; its first player becomes host.
+func (h *Hub) createRoom() *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.newRoomLocked(false)
 }
 
-// FindRoom returns the room with the given code, or nil.
-func (h *Hub) FindRoom(code string) *Room {
+// findRoom returns the room with the given code, or nil.
+func (h *Hub) findRoom(code string) *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.rooms[code]

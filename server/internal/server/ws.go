@@ -74,7 +74,10 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				room.Leave(c)
 				room = nil
 			}
-			room = s.join(c, m.Mode, cleanName(m.Name), strings.ToUpper(m.Code))
+			room, err = s.Hub.Join(c, m.Mode, cleanName(m.Name), strings.ToUpper(m.Code))
+			if err != nil {
+				c.Send(protocol.Error(err.Error()).Encode())
+			}
 
 		case protocol.CKeys:
 			keys, ok := protocol.DecodeKeys(data)
@@ -105,39 +108,6 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-}
-
-// join places c in a room, retrying quick play if the chosen lobby filled up
-// in the meantime. It returns nil and sends an error if joining failed.
-func (s *Server) join(c *game.Client, mode byte, name, code string) *game.Room {
-	for attempt := 0; attempt < 5; attempt++ {
-		var room *game.Room
-		switch mode {
-		case protocol.ModeQuick:
-			room = s.Hub.QuickRoom()
-		case protocol.ModeCreate:
-			room = s.Hub.CreateRoom()
-		case protocol.ModeJoin:
-			room = s.Hub.FindRoom(code)
-			if room == nil {
-				c.Send(protocol.Error("room not found").Encode())
-				return nil
-			}
-		default:
-			c.Send(protocol.Error("bad join mode").Encode())
-			return nil
-		}
-		_, err := room.Join(c, name)
-		if err == nil {
-			return room
-		}
-		if mode != protocol.ModeQuick {
-			c.Send(protocol.Error(err.Error()).Encode())
-			return nil
-		}
-	}
-	c.Send(protocol.Error("could not find a game, try again").Encode())
-	return nil
 }
 
 func writeLoop(ctx context.Context, conn *websocket.Conn, c *game.Client) {

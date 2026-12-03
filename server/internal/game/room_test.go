@@ -65,7 +65,7 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 	resultSeen := make(chan struct{})
 	hub.OnResult = func(r Result) { gotResult = r; close(resultSeen) }
 
-	room := hub.QuickRoom()
+	room := hub.quickRoom()
 	for i := 0; i < 5; i++ {
 		c := NewClient()
 		bot(t, room, c, i*5, results) // player i types i*5 chars per round
@@ -98,7 +98,7 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("room did not close after linger")
 	}
-	if hub.FindRoom(room.Code) != nil {
+	if hub.findRoom(room.Code) != nil {
 		t.Fatal("closed room still registered in hub")
 	}
 }
@@ -108,7 +108,7 @@ func TestLeavingMidGameEndsItForTheLastPlayer(t *testing.T) {
 	cfg.RoundDuration = time.Hour
 	hub := NewHub(cfg)
 	results := make(chan []uint8, 2)
-	room := hub.QuickRoom()
+	room := hub.quickRoom()
 	a, b := NewClient(), NewClient()
 	bot(t, room, a, 0, results)
 	room.Join(a, "a")
@@ -143,7 +143,7 @@ func waitFor(t *testing.T, c *Client, typ byte) []byte {
 
 func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 	hub := NewHub(fastConfig(16))
-	room := hub.CreateRoom()
+	room := hub.createRoom()
 	host, guest, quitter := NewClient(), NewClient(), NewClient()
 	room.Join(host, "host")
 	room.Join(guest, "guest")
@@ -166,7 +166,7 @@ func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 			t.Fatalf("player %s not reset to alive", p.Name)
 		}
 	}
-	if hub.FindRoom(room.Code) != room {
+	if hub.findRoom(room.Code) != room {
 		t.Fatal("private room was closed after the game")
 	}
 
@@ -183,14 +183,44 @@ func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 
 func TestQuickRoomStopsAcceptingWhenFull(t *testing.T) {
 	hub := NewHub(fastConfig(2))
-	r1 := hub.QuickRoom()
+	r1 := hub.quickRoom()
 	r1.Join(NewClient(), "a")
 	r1.Join(NewClient(), "b")
 	if _, err := r1.Join(NewClient(), "c"); err != ErrStarted {
 		t.Fatalf("third join err = %v, want ErrStarted", err)
 	}
-	if r2 := hub.QuickRoom(); r2 == r1 {
+	if r2 := hub.quickRoom(); r2 == r1 {
 		t.Fatal("hub routed to a started room")
+	}
+}
+
+func TestHubJoinMovesOnFromAFullQuickRoom(t *testing.T) {
+	hub := NewHub(fastConfig(2))
+	r1, err1 := hub.Join(NewClient(), protocol.ModeQuick, "a", "")
+	r2, err2 := hub.Join(NewClient(), protocol.ModeQuick, "b", "")
+	if err1 != nil || err2 != nil || r1 != r2 {
+		t.Fatalf("first two players: rooms %p %p, errors %v %v", r1, r2, err1, err2)
+	}
+	// r1 is full and starting; the next player gets a fresh lobby.
+	if r3, err := hub.Join(NewClient(), protocol.ModeQuick, "c", ""); err != nil || r3 == r1 {
+		t.Fatalf("third player: room %p (full room %p), err %v", r3, r1, err)
+	}
+}
+
+func TestHubJoinPrivateRoomsByCode(t *testing.T) {
+	hub := NewHub(fastConfig(4))
+	room, err := hub.Join(NewClient(), protocol.ModeCreate, "host", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := hub.Join(NewClient(), protocol.ModeJoin, "guest", room.Code); err != nil || got != room {
+		t.Fatalf("join by code: room %p, want %p, err %v", got, room, err)
+	}
+	if _, err := hub.Join(NewClient(), protocol.ModeJoin, "lost", "NOPE"); err != ErrRoomNotFound {
+		t.Fatalf("unknown code: err %v, want ErrRoomNotFound", err)
+	}
+	if _, err := hub.Join(NewClient(), 99, "x", ""); err != ErrBadJoinMode {
+		t.Fatalf("bad mode: err %v, want ErrBadJoinMode", err)
 	}
 }
 
