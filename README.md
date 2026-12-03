@@ -124,6 +124,12 @@ metronome cheater was caught.
 human-like jitter looks human by timing alone. That needs signals across
 games, such as sudden jumps against a player's rating history, plus review.
 
+## Hosting
+
+Planned: one DigitalOcean server in Europe, managed with Pulumi (Go), with
+Caddy for HTTPS and GitHub Actions for deploys. See
+[docs/hosting-handoff.md](docs/hosting-handoff.md).
+
 ## Not built yet
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
