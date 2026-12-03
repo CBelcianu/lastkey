@@ -204,8 +204,6 @@ secrets.
 - **Logging and alerts.** Only stdout logs via journald and `/metrics` exist
   today. Decide whether to scrape `/metrics` (it should stay private, like
   pprof) and alert on the Droplet being down.
-- **Startup log.** `gamenode` logs "listening" before it has bound the port,
-  so a port conflict prints a misleading line first.
 
 ## Later: more than one server
 
