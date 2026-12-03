@@ -120,6 +120,11 @@ class Reader {
   }
 }
 
+/** WebSocket close code for a connection the server ended for a reason the
+ *  player should see (the close reason), such as the same account joining a
+ *  game in another tab. */
+export const CLOSE_KICKED = 4000
+
 export interface LobbyPlayer {
   id: number
   name: string // a username if signed in, else the name a guest chose

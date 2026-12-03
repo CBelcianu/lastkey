@@ -164,6 +164,11 @@ func DecodeWelcome(frame []byte) (Welcome, bool) {
 	return m, r.ok()
 }
 
+// CloseKicked is the WebSocket close code when the server ends a connection
+// for a reason the player should see (the close reason), such as the same
+// account joining a game elsewhere.
+const CloseKicked = 4000
+
 // NoHost is Lobby.Host for rooms without a host (quick play).
 const NoHost uint8 = 255
 

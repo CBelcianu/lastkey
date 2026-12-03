@@ -139,11 +139,14 @@ export class Game {
       this.startTimers()
     }
     ws.onmessage = (e) => this.onMessage(e.data as ArrayBuffer)
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (this.ws !== ws) return
       this.stopTimers()
       this.ws = null
-      if (this.phase !== 'menu' && this.phase !== 'over') {
+      if (e.code === P.CLOSE_KICKED) {
+        this.error = e.reason
+        this.phase = 'menu'
+      } else if (this.phase !== 'menu' && this.phase !== 'over') {
         this.error = 'Disconnected from the server.'
         this.phase = 'menu'
       }

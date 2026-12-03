@@ -55,6 +55,7 @@ func main() {
 	if pool != nil {
 		rec = results.New(pool)
 		hub.OnResult = rec.Record
+		srv.Rating = rec.Rating
 		mux.Handle("/api/", rec.Handler())
 	} else {
 		mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -67,6 +68,10 @@ func main() {
 	// Sign-in needs the database and a Google OAuth client. Without them,
 	// everyone plays as a guest.
 	if acc := openAccounts(pool); acc != nil {
+		srv.Identify = func(r *http.Request) (int64, string) {
+			u := acc.Identify(r)
+			return u.ID, u.Username
+		}
 		h := acc.Handler()
 		mux.Handle("/auth/", h)
 		mux.Handle("/api/me", h)

@@ -16,17 +16,36 @@ const (
 	readLimit    = 1024
 	writeTimeout = 5 * time.Second
 	maxNameLen   = 16
+	ratingWait   = time.Second // longest a join waits to show a player's rating
 )
 
 type Server struct {
 	Hub            *game.Hub
 	OriginPatterns []string // extra allowed origins, e.g. "localhost:*"
+
+	// Identify says who is signed in on a request: a user ID and username,
+	// or 0 for a guest. It must answer quickly, and never fail. Nil: everyone
+	// is a guest.
+	Identify func(*http.Request) (userID int64, username string)
+
+	// Rating gives a signed-in player's rating in a mode, to show in the
+	// lobby: 0 shows none. It must return by ctx's deadline. Nil: no ratings.
+	Rating func(ctx context.Context, userID int64, mode string) (display int, provisional bool)
 }
 
 // HandleWS upgrades the request and runs the connection until it closes.
 // Each connection has one reader (this goroutine) and one writer goroutine.
 // Keystroke batches are decoded here, off the room goroutine.
+//
+// Signed-in players are identified from the request's session cookie once,
+// before the upgrade, and play under their username.
 func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
+	c := game.NewClient()
+	var username string
+	if s.Identify != nil {
+		c.UserID, username = s.Identify(r)
+	}
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OriginPatterns:  s.OriginPatterns,
 		CompressionMode: websocket.CompressionDisabled, // frames are tiny; compression costs CPU and memory
@@ -44,7 +63,6 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	c := game.NewClient()
 	defer c.Close()
 	go writeLoop(ctx, conn, c)
 
@@ -70,7 +88,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				room.Leave(c)
 				room = nil
 			}
-			room, err = s.Hub.Join(c, m.Mode, game.Entrant{Name: cleanName(m.Name)}, strings.ToUpper(m.Code))
+			room, err = s.Hub.Join(c, m.Mode, s.entrant(ctx, c, username, m.Name), strings.ToUpper(m.Code))
 			if err != nil {
 				c.Send(protocol.Error(err.Error()).Encode())
 			}
@@ -106,6 +124,22 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// entrant is how c shows in a room: a signed-in player under their
+// username, with their rating in the hub's mode; a guest under the name
+// they asked for.
+func (s *Server) entrant(ctx context.Context, c *game.Client, username, asked string) game.Entrant {
+	if c.UserID == 0 {
+		return game.Entrant{Name: cleanName(asked)}
+	}
+	e := game.Entrant{Name: username}
+	if s.Rating != nil {
+		ctx, cancel := context.WithTimeout(ctx, ratingWait)
+		e.Rating, e.Provisional = s.Rating(ctx, c.UserID, s.Hub.Mode())
+		cancel()
+	}
+	return e
+}
+
 func writeLoop(ctx context.Context, conn *websocket.Conn, c *game.Client) {
 	for {
 		select {
@@ -119,8 +153,13 @@ func writeLoop(ctx context.Context, conn *websocket.Conn, c *game.Client) {
 				return
 			}
 		case <-c.Done:
-			// Closed by the room (outbox full) or by the reader on exit.
-			conn.CloseNow()
+			// Kicked by the hub, closed by the room (outbox full), or by the
+			// reader on exit.
+			if reason := c.KickReason(); reason != "" {
+				conn.Close(websocket.StatusCode(protocol.CloseKicked), reason)
+			} else {
+				conn.CloseNow()
+			}
 			return
 		case <-ctx.Done():
 			return
