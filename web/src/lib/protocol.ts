@@ -72,7 +72,7 @@ class Writer {
   }
 }
 
-export class Reader {
+class Reader {
   private view: DataView
   private off = 0
   constructor(buf: ArrayBuffer) {
@@ -91,6 +91,15 @@ export class Reader {
     this.off += 4
     return v
   }
+  bool() {
+    return this.u8() !== 0
+  }
+  list<T>(item: () => T): T[] {
+    const n = this.u8()
+    const out: T[] = []
+    for (let i = 0; i < n; i++) out.push(item())
+    return out
+  }
   private str(n: number) {
     const s = dec.decode(new Uint8Array(this.view.buffer, this.off, n))
     this.off += n
@@ -101,6 +110,73 @@ export class Reader {
   }
   str16() {
     return this.str(this.u16())
+  }
+}
+
+export interface LobbyPlayer {
+  id: number
+  name: string
+  alive: boolean
+}
+export interface PlayerProgress {
+  id: number
+  progress: number
+  wpm: number
+}
+export interface RoundResult extends PlayerProgress {
+  eliminated: boolean
+}
+
+/** A message from the server, decoded. Times are in milliseconds. */
+export type ServerMessage =
+  | { type: typeof S.Welcome; you: number; code: string; maxPlayers: number }
+  | { type: typeof S.Lobby; host: number; players: LobbyPlayer[] }
+  | { type: typeof S.RoundStart; round: number; countdown: number; duration: number; text: string }
+  | { type: typeof S.Progress; round: number; elapsed: number; players: PlayerProgress[] }
+  | { type: typeof S.RoundEnd; round: number; players: RoundResult[] }
+  | { type: typeof S.GameOver; order: number[] }
+  | { type: typeof S.Error; message: string }
+  | { type: typeof S.Pong; nonce: number }
+  | { type: typeof S.Disqualified; reason: number }
+
+/** Decodes one server frame. Returns null for a truncated or unknown frame. */
+export function decode(buf: ArrayBuffer): ServerMessage | null {
+  const r = new Reader(buf)
+  try {
+    const type = r.u8()
+    switch (type) {
+      case S.Welcome:
+        return { type, you: r.u8(), code: r.str8(), maxPlayers: r.u8() }
+      case S.Lobby:
+        return { type, host: r.u8(), players: r.list(() => ({ id: r.u8(), name: r.str8(), alive: r.bool() })) }
+      case S.RoundStart:
+        return { type, round: r.u8(), countdown: r.u16(), duration: r.u16(), text: r.str16() }
+      case S.Progress:
+        return {
+          type,
+          round: r.u8(),
+          elapsed: r.u16(),
+          players: r.list(() => ({ id: r.u8(), progress: r.u16(), wpm: r.u16() })),
+        }
+      case S.RoundEnd:
+        return {
+          type,
+          round: r.u8(),
+          players: r.list(() => ({ id: r.u8(), progress: r.u16(), wpm: r.u16(), eliminated: r.bool() })),
+        }
+      case S.GameOver:
+        return { type, order: r.list(() => r.u8()) }
+      case S.Error:
+        return { type, message: r.str8() }
+      case S.Pong:
+        return { type, nonce: r.u32() }
+      case S.Disqualified:
+        return { type, reason: r.u8() }
+      default:
+        return null
+    }
+  } catch {
+    return null // DataView throws RangeError on a short frame
   }
 }
 

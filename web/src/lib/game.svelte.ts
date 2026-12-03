@@ -18,12 +18,7 @@ export interface Player {
   wpm: number
 }
 
-export interface RoundRow {
-  id: number
-  progress: number
-  wpm: number
-  eliminated: boolean
-}
+export type RoundRow = P.RoundResult
 
 const NO_HOST = 255
 const FLUSH_MS = 50 // how often typed keys are sent
@@ -179,12 +174,13 @@ export class Game {
   }
 
   private onMessage(buf: ArrayBuffer) {
-    const r = new P.Reader(buf)
-    switch (r.u8()) {
+    const m = P.decode(buf)
+    if (!m) return
+    switch (m.type) {
       case P.S.Welcome:
-        this.you = r.u8()
-        this.code = r.str8()
-        this.maxPlayers = r.u8()
+        this.you = m.you
+        this.code = m.code
+        this.maxPlayers = m.maxPlayers
         this.players = []
         this.placements = []
         this.lastRound = []
@@ -194,33 +190,25 @@ export class Game {
         break
 
       case P.S.Lobby: {
-        this.host = r.u8()
-        const n = r.u8()
+        this.host = m.host
         const old = new Map(this.players.map((p) => [p.id, p]))
-        const next: Player[] = []
-        for (let i = 0; i < n; i++) {
-          const id = r.u8()
-          const name = r.str8()
-          const alive = r.u8() === 1
+        this.players = m.players.map(({ id, name, alive }) => {
           const prev = old.get(id)
-          next.push({ id, name, alive, progress: prev?.progress ?? 0, wpm: prev?.wpm ?? 0 })
-        }
-        this.players = next
+          return { id, name, alive, progress: prev?.progress ?? 0, wpm: prev?.wpm ?? 0 }
+        })
         break
       }
 
       case P.S.RoundStart: {
-        this.round = r.u8()
+        this.round = m.round
         if (this.round === 1) this.disqualified = '' // a new game in the same room
-        const countdown = r.u16()
-        const duration = r.u16()
-        this.text = r.str16()
+        this.text = m.text
         this.input = ''
         this.keys = []
         this.lastKeyAt = 0
         const t = performance.now()
-        this.startAt = t + countdown
-        this.endAt = this.startAt + duration
+        this.startAt = t + m.countdown
+        this.endAt = this.startAt + m.duration
         this.now = t
         for (const p of this.players) {
           p.progress = 0
@@ -230,66 +218,47 @@ export class Game {
         break
       }
 
-      case P.S.Progress: {
-        r.u8()
-        r.u16()
+      case P.S.Progress:
         if (this.phase === 'countdown') this.phase = 'running'
-        const n = r.u8()
-        for (let i = 0; i < n; i++) {
-          const id = r.u8()
-          const progress = r.u16()
-          const wpm = r.u16()
-          const p = this.players.find((q) => q.id === id)
-          if (p) {
-            p.progress = progress
-            p.wpm = wpm
-          }
-        }
+        this.applyProgress(m.players)
         break
-      }
 
-      case P.S.RoundEnd: {
+      case P.S.RoundEnd:
         this.flushKeys()
-        r.u8()
-        const n = r.u8()
-        const rows: RoundRow[] = []
-        for (let i = 0; i < n; i++) {
-          const row = { id: r.u8(), progress: r.u16(), wpm: r.u16(), eliminated: r.u8() === 1 }
-          rows.push(row)
-          const p = this.players.find((q) => q.id === row.id)
-          if (p) {
-            p.progress = row.progress
-            p.wpm = row.wpm
-          }
-        }
-        this.lastRound = rows
+        this.applyProgress(m.players)
+        this.lastRound = m.players
         this.phase = 'intermission'
         break
-      }
 
-      case P.S.GameOver: {
-        const n = r.u8()
-        const order: number[] = []
-        for (let i = 0; i < n; i++) order.push(r.u8())
-        this.placements = order
-        this.placementNames = order.map((id) => this.nameOf(id))
+      case P.S.GameOver:
+        this.placements = m.order
+        this.placementNames = m.order.map((id) => this.nameOf(id))
         this.phase = 'over'
         break
-      }
 
       case P.S.Error:
-        this.error = r.str8()
+        this.error = m.message
         if (this.phase === 'joining') this.phase = 'menu'
         break
 
       case P.S.Disqualified:
-        this.disqualified = P.DisqualifyReason[r.u8()] ?? 'suspected cheating'
+        this.disqualified = P.DisqualifyReason[m.reason] ?? 'suspected cheating'
         this.keys = []
         break
 
       case P.S.Pong:
-        this.rtt = Math.max(0, Math.round(performance.now() - r.u32()))
+        this.rtt = Math.max(0, Math.round(performance.now() - m.nonce))
         break
+    }
+  }
+
+  private applyProgress(rows: P.PlayerProgress[]) {
+    for (const row of rows) {
+      const p = this.players.find((q) => q.id === row.id)
+      if (p) {
+        p.progress = row.progress
+        p.wpm = row.wpm
+      }
     }
   }
 
