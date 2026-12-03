@@ -1,7 +1,8 @@
 # Accounts and ratings: design
 
-Status: **in progress.** Steps 1 and 2 of the build order (the `rating` and
-`db` packages) are built; the rest is proposed. Hosting context (Neon Postgres, Google
+Status: **in progress.** Steps 1 to 3 of the build order (`rating`, `db` and
+`results`) are built; the rest is proposed. Until sign-in exists (step 4),
+every player is a guest, so games are saved but not rated. Hosting context (Neon Postgres, Google
 sign-in, secrets) is in [hosting-handoff.md](hosting-handoff.md).
 
 ## Goals
@@ -425,8 +426,12 @@ Each step is shippable on its own.
    its tests; `royale` registered in `rating/modes`.
 2. **Done.** `db` package: connection pool (`pgx`) and embedded migrations;
    Postgres for tests through `dbtest`.
-3. `results`: unrated history first, then ratings, then the read endpoints.
-   Game IDs in `GameOver`.
+3. **Done.** `results`: unrated history first, then ratings, then the read
+   endpoints. Game IDs in `GameOver`. The game node saves games when
+   `DATABASE_URL` is set and reachable at startup; otherwise it runs
+   without saving, and `/api/` answers 503. It doesn't reconnect later:
+   a database that was down at startup needs a restart (or a background
+   reconnect, still to do).
 4. `accounts`: Google sign-in, sessions, usernames, and the database-down
    fallback.
 5. Signed-in players in rooms: WebSocket auth, one game at a time, ratings in

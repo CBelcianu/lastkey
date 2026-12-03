@@ -16,6 +16,7 @@ server/                       Go game node
   internal/game/              rooms, hub, scoring, elimination
   internal/rating/            rating models per game mode (OpenSkill); modes register in rating/modes
   internal/db/                Postgres connection pool and embedded schema migrations
+  internal/results/           saves finished games, updates ratings, serves /api/
   internal/server/            WebSocket connection handling
 web/                          Svelte 5 + Vite client
 ```
@@ -33,6 +34,18 @@ Client, in dev mode (proxies `/ws` to the server on :8080):
 ```bash
 cd web && npm install && npm run dev
 ```
+
+To save games, set `DATABASE_URL` to a Postgres database (the schema is
+created on startup). Without it the game runs as before and `/api/` answers
+503:
+
+```bash
+cd server && DATABASE_URL=postgres://postgres@localhost:55432/postgres go run ./cmd/gamenode -fill-wait 3s
+```
+
+Saved data is served as JSON: `/api/modes`, `/api/leaderboard/{mode}`,
+`/api/users/{username}`, `/api/games/{id}` (the ID is in the `GameOver`
+message).
 
 Or build the client and let the game node serve it on http://localhost:8080:
 
@@ -107,8 +120,9 @@ a personal best per test length in the browser.
   the room loop.
 - **The server is authoritative.** It owns the text, the clock and the score,
   and rate-limits keys (25/s sustained, ~300 WPM).
-- **Nothing touches a database during a match.** `Hub.OnResult` is the hook
-  for publishing finished games to a rating worker.
+- **Nothing touches a database during a match.** A finished game is handed
+  to a bounded queue that never blocks; a background worker saves it and
+  updates ratings, retrying while the database wakes up.
 
 ## Anti-cheat
 
@@ -148,9 +162,9 @@ Neon's free Postgres tier; sign-in is with Google. See
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
-- Accounts, saved ratings and match history (Postgres), fed from `OnResult`.
-  The rating math is built (`internal/rating`); see
-  [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
+- Accounts and sign-in. Games are already saved (with `DATABASE_URL`) and
+  ratings work, but until players can sign in everyone is a guest, so no
+  game is rated yet. See [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
 - Cross-game anti-cheat signals (speed jumps against rating history) and a
   review queue for flagged games.
 - Mobile keyboard input.

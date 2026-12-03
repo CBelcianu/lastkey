@@ -15,9 +15,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CBelcianu/lastkey/server/internal/db"
 	"github.com/CBelcianu/lastkey/server/internal/game"
+	_ "github.com/CBelcianu/lastkey/server/internal/rating/modes" // registers the game modes
+	"github.com/CBelcianu/lastkey/server/internal/results"
 	"github.com/CBelcianu/lastkey/server/internal/server"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// dbConnectTimeout bounds how long startup waits for the database (Neon may
+// be waking up) before running without it.
+const dbConnectTimeout = 30 * time.Second
 
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
@@ -32,19 +40,34 @@ func main() {
 	cfg.QuickFillWait = *fillWait
 	cfg.RoundDuration = *roundLen
 	hub := game.NewHub(cfg)
-	hub.OnResult = func(res game.Result) {
-		// Placeholder for the rating worker: in production, publish to a
-		// queue (Redis stream, NATS, ...) instead of logging.
-		_ = res
-	}
 
 	srv := &server.Server{Hub: hub, OriginPatterns: splitList(*origins)}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", srv.HandleWS)
+
+	// Games are saved and rated only with a database. Without one (not
+	// configured, or unreachable at startup) everything else still works.
+	pool := openDatabase(os.Getenv("DATABASE_URL"))
+	var rec *results.Recorder
+	if pool != nil {
+		rec = results.New(pool)
+		hub.OnResult = rec.Record
+		mux.Handle("/api/", rec.Handler())
+	} else {
+		mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"error":"game history is not available on this server"}`))
+		})
+	}
+
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		game.GlobalStats().WriteText(w)
+		if rec != nil {
+			rec.WriteMetrics(w)
+		}
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	if *static != "" {
@@ -73,6 +96,28 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	httpSrv.Shutdown(ctx)
+	if rec != nil {
+		rec.Close() // saves games already finished
+		pool.Close()
+	}
+}
+
+// openDatabase connects and migrates, or returns nil (and logs why) to run
+// without a database.
+func openDatabase(url string) *pgxpool.Pool {
+	if url == "" {
+		log.Println("DATABASE_URL not set: games are not saved or rated")
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dbConnectTimeout)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		log.Printf("database unavailable, games are not saved or rated: %v", err)
+		return nil
+	}
+	log.Println("database connected; saving games")
+	return pool
 }
 
 func splitList(s string) []string {
