@@ -12,6 +12,8 @@ for LastKey and the plan for whoever builds them next.
 | Pulumi state | **Pulumi Cloud** (free individual tier) | Simplest; no storage bucket to manage. |
 | Region | **Europe.** Default `fra1` (Frankfurt); `ams3` (Amsterdam) or `lon1` (London) also fine | Most players are expected in Europe; latency affects every keystroke. |
 | Domain | A subdomain of a personal domain, e.g. `lastkey.cbelcianu.com` | Main domain hosts the personal site. A subdomain costs nothing extra and can be redirected later if LastKey gets its own domain. |
+| Database | **Neon free tier** (serverless Postgres), using **plain Postgres only** | Accounts and ratings need durable storage. Free: 1 GB storage and 100 compute-hours per month per project. Keeping the game server free of data means it stays disposable. Plain Postgres keeps the move to a paid database a dump, restore and connection-string change. |
+| Sign-in | **Sign in with Google** for now | Most players already have a Google account; no passwords to store. Guests can still play; only signed-in players are rated. |
 
 Alternatives considered: OVH VPS-1 (slightly cheaper, but a monthly
 subscription, and it is unconfirmed whether Pulumi can order and cancel it);
@@ -19,6 +21,33 @@ Hetzner (good Pulumi support, but its cheap plans were reported unavailable
 for new orders in October 2026); Oracle Cloud free tier (capacity and
 reclamation risk). Serverless hosts (Vercel, Netlify) can't hold the
 long-lived WebSocket connections the game needs.
+
+Database alternatives considered: DigitalOcean Managed Postgres (~$15/month
+for 1 vCPU, 1 GB RAM, 10 GB; backups and updates handled; the planned upgrade
+path); Postgres on our own Droplet (cheapest paid option, but we'd own
+backups and upgrades, and the server would no longer be disposable); SQLite
+(only one server can write to it, which blocks running several game nodes).
+
+### Neon: what to know
+
+- **It sleeps when idle.** Compute pauses after 5 minutes without queries, so
+  the next query waits while it wakes. Saving game results happens in the
+  background and doesn't notice; a sign-in after a quiet spell may be
+  slightly slower.
+- **Hard limits, no overage billing.** Writes that would take a project past
+  1 GB fail until space is freed or the plan is upgraded. Watch the size.
+- **It runs outside DigitalOcean,** over the public internet with TLS. Pick
+  the Neon region closest to the Droplet (Frankfurt if available; not yet
+  confirmed).
+- **Upgrading.** Neon's paid plan keeps the same connection string. Moving to
+  DigitalOcean Managed Postgres instead is `pg_dump`, restore, and a new
+  connection string. Move when the free limits or the wake-up delay start to
+  matter.
+- **Stay portable:** no Neon-specific features (branching, its serverless
+  driver, its auth); connect with a standard Postgres driver.
+- **Created by hand for now.** The Neon project is set up once in Neon's
+  console; its connection string goes into Pulumi as a secret. Managing it
+  with Pulumi would need a third-party Neon provider (not evaluated).
 
 ### Open decisions
 
@@ -31,13 +60,16 @@ long-lived WebSocket connections the game needs.
       Check the current size slugs and prices with `doctl compute size list`.
       Prefer a bundled plan (capped monthly price) over a v5 plan (uncapped).
 - [ ] **Who may SSH in**: everyone with the key, or only from fixed IPs.
+- [ ] **Neon region**: confirm a Frankfurt (or nearby European) region.
+- [ ] **Google OAuth client**: create it in Google Cloud Console once the
+      domain is known; the redirect URI must use the final hostname.
 
 ## Target architecture (one server)
 
 ```
-player ──HTTPS/WSS──▶ Caddy :443 ──▶ gamenode 127.0.0.1:8080
-                      (TLS certs,       (serves the web client from
-                       auto-renewed)     -static, and /ws)
+player ──HTTPS/WSS──▶ Caddy :443 ──▶ gamenode 127.0.0.1:8080 ──TLS──▶ Neon Postgres
+                      (TLS certs,       (serves the web client,          (accounts,
+                       auto-renewed)     /ws, Google sign-in)             ratings, history)
 ```
 
 - **One Droplet** runs Caddy and the `gamenode` binary. The game node serves
@@ -50,9 +82,16 @@ player ──HTTPS/WSS──▶ Caddy :443 ──▶ gamenode 127.0.0.1:8080
 - **Origins:** the browser connects to the same host that served the page,
   which the WebSocket origin check allows by default. `-origins` only needs
   changing if the client is ever hosted on a different domain.
-- **No database yet.** The server is stateless between games, so it needs no
-  backups and can be replaced at any time. In-progress games are lost on
-  restart (see open issues).
+- **The Droplet holds no data.** Accounts, ratings and match history live in
+  Neon, so the server needs no backups and can be replaced at any time.
+  In-progress games are lost on restart (see open issues).
+- **Database writes stay off the game path.** Rooms report finished games
+  through the non-blocking `Hub.OnResult` hook; a background worker in the
+  same process saves results and updates ratings in batches. With several
+  game nodes, that worker moves behind a queue (Redis).
+- **Sessions:** the browser holds a session cookie scoped to the game's
+  hostname only (not the parent domain), so the personal site on the main
+  domain can't read it.
 
 Capacity: in the load test, one 4-core machine held 2,000 concurrent players
 at about 180 MB of memory while also running the bots. The smallest 1 GB
@@ -72,8 +111,14 @@ Droplet is enough to launch.
 | `cloudflare.DnsRecord` (optional) | Only if the domain's DNS is on Cloudflare: `A lastkey -> reserved IP`, not proxied at first. |
 
 Stack config (`Pulumi.prod.yaml`): `region`, `size`, `domain`,
-`adminSshPublicKey`, `deploySshPublicKey`, `manageDns` (bool).
+`adminSshPublicKey`, `deploySshPublicKey`, `manageDns` (bool), and secrets
+`databaseUrl`, `googleClientId`, `googleClientSecret`, `sessionKey`.
 Outputs: `ip`, `url`.
+
+The secrets reach the server as an environment file
+(`/etc/lastkey/env`, readable only by the `lastkey` user) written by
+cloud-init and loaded by the systemd unit with `EnvironmentFile=`. Changing a
+secret means `pulumi up`, which replaces the Droplet (it's disposable).
 
 **Cloud-init (runs once when the Droplet is created):**
 
@@ -118,6 +163,9 @@ secrets.
 | `DIGITALOCEAN_TOKEN` | Pulumi DigitalOcean provider | Local env, or `pulumi config set --secret` |
 | `CLOUDFLARE_API_TOKEN` (optional) | Pulumi Cloudflare provider | As above; scope it to DNS edits for one zone |
 | Deploy SSH private key | GitHub Actions | GitHub repository secret |
+| `DATABASE_URL` (Neon connection string) | gamenode | `pulumi config set --secret databaseUrl`; local `.env` for development |
+| Google OAuth client ID and secret | gamenode (sign-in) | Pulumi config secrets |
+| Session signing key (random, 32+ bytes) | gamenode | Pulumi config secret |
 
 ## Cost
 
@@ -126,6 +174,8 @@ secrets.
 | Smallest 1 GB Droplet | ~$6/month (check the current price) |
 | Reserved IP, firewall, monitoring | Free while in use |
 | Pulumi Cloud, individual tier | Free |
+| Neon Postgres, free tier | Free (DigitalOcean Managed Postgres later: ~$15/month) |
+| Google sign-in | Free |
 | Domain (.com) | ~$10–11/year |
 | **Total** | **about $7/month** |
 
@@ -157,6 +207,8 @@ secrets.
 
 IaC makes adding servers repeatable, but scaling past one server is app work:
 a matchmaker that assigns matches to game nodes, Redis for queues and the node
-registry, and routing each player to the node that owns their match. Then add
-Postgres for accounts and ratings. Each of these becomes another resource in
-the same Pulumi program.
+registry, and routing each player to the node that owns their match. The
+rating worker moves out of the game node to consume results from the queue.
+At that point, consider moving from Neon's free tier to DigitalOcean Managed
+Postgres in the same region. Each of these becomes another resource in the
+same Pulumi program.
