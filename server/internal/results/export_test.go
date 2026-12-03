@@ -6,12 +6,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// AdvanceCache moves the API cache's clock forward by d.
+// AdvanceCache moves the clock of the API and rating caches forward by d.
 func (r *Recorder) AdvanceCache(d time.Duration) {
 	r.cache.mu.Lock()
-	defer r.cache.mu.Unlock()
 	now := r.cache.now
 	r.cache.now = func() time.Time { return now().Add(d) }
+	r.cache.mu.Unlock()
+
+	r.ratings.mu.Lock()
+	now2 := r.ratings.now
+	r.ratings.now = func() time.Time { return now2().Add(d) }
+	r.ratings.mu.Unlock()
 }
 
 // NewForTest starts a Recorder that retries quickly.

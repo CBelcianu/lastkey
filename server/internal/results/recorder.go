@@ -50,7 +50,8 @@ type Recorder struct {
 		queueFull, failed, closedEarly atomic.Uint64
 	}
 
-	cache *ttlCache // answers for Handler
+	cache   *ttlCache    // answers for Handler
+	ratings *ratingCache // answers for Rating
 }
 
 // New starts a Recorder on pool, whose schema db.Open has brought up to date.
@@ -70,6 +71,7 @@ func newRecorder(pool *pgxpool.Pool, size int, delays []time.Duration) *Recorder
 		drain:       make(chan struct{}),
 		done:        make(chan struct{}),
 		cache:       newTTLCache(),
+		ratings:     newRatingCache(),
 	}
 	go r.work()
 	return r

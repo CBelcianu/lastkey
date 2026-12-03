@@ -14,12 +14,14 @@ import (
 type seat struct {
 	before, after               []byte // rating states; nil unless rated and signed in
 	displayBefore, displayAfter *int
+	provisional                 bool // after this game
 }
 
 // save writes one game, and its rating changes if it is rated, in one
 // transaction. Saving a game that is already saved does nothing, so a retry
 // after a lost commit acknowledgement is harmless.
 func (r *Recorder) save(ctx context.Context, res game.Result) (rated bool, err error) {
+	var seats []seat
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		rated = false // this function may run more than once
 		var exists bool
@@ -30,7 +32,7 @@ func (r *Recorder) save(ctx context.Context, res game.Result) (rated bool, err e
 			return nil
 		}
 
-		seats := make([]seat, len(res.Placements))
+		seats = make([]seat, len(res.Placements))
 		b := &pgx.Batch{}
 		if mode, ok := mayBeRated(res); ok {
 			var err error
@@ -52,6 +54,14 @@ func (r *Recorder) save(ctx context.Context, res game.Result) (rated bool, err e
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
+	if err == nil && rated {
+		// Committed: show the new ratings in lobbies from now on.
+		for i, p := range res.Placements {
+			if s := seats[i]; s.displayAfter != nil {
+				r.ratings.put(ratingKey{p.UserID, res.Mode}, shownRating{display: *s.displayAfter, provisional: s.provisional}, ratingCacheTTL)
+			}
+		}
+	}
 	return rated, err
 }
 
@@ -125,7 +135,7 @@ func (r *Recorder) rate(ctx context.Context, tx pgx.Tx, res game.Result, mode ra
 			games = games + 1, wins = wins + $7, updated_at = now()
 			WHERE user_id = $1 AND mode = $2`,
 			p.UserID, mode.ID, []byte(after[i]), model.Score(after[i]), dAfter, provisional, win)
-		seats[i] = seat{before: c.state, after: after[i], displayBefore: &dBefore, displayAfter: &dAfter}
+		seats[i] = seat{before: c.state, after: after[i], displayBefore: &dBefore, displayAfter: &dAfter, provisional: provisional}
 	}
 	return true, nil
 }
