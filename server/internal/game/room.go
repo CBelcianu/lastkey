@@ -231,9 +231,9 @@ func (r *Room) run() {
 		tick.Stop()
 		r.timer.Stop()
 		r.accepting.Store(false)
-		close(r.done)
-		r.hub.remove(r)
+		r.hub.remove(r) // before done closes, so nobody sees a closed room still listed
 		stats.Rooms.Add(-1)
+		close(r.done)
 	}()
 	for r.phase != phaseClosed {
 		select {
