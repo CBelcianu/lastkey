@@ -27,7 +27,10 @@ type site struct {
 	srv  *httptest.Server
 }
 
-func newSite(t *testing.T) *site {
+func newSite(t *testing.T) *site { return newSiteWith(t, nil) }
+
+// newSiteWith is a site whose account deletion also runs eraser.
+func newSiteWith(t *testing.T, eraser accounts.Eraser) *site {
 	s := &site{t: t, pool: dbtest.New(t), idp: newFakeIDP(t)}
 	var h http.Handler
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +48,7 @@ func newSite(t *testing.T) *site {
 		GoogleClientSecret: "secret",
 		SessionKey:         []byte(strings.Repeat("k", 32)),
 		Issuer:             s.idp.URL,
+		Eraser:             eraser,
 	})
 	if err != nil {
 		t.Fatal(err)

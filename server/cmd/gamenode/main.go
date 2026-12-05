@@ -67,7 +67,7 @@ func main() {
 
 	// Sign-in needs the database and a Google OAuth client. Without them,
 	// everyone plays as a guest.
-	if acc := openAccounts(pool); acc != nil {
+	if acc := openAccounts(pool, rec); acc != nil {
 		srv.Identify = func(r *http.Request) (int64, string) {
 			u := acc.Identify(r)
 			return u.ID, u.Username
@@ -138,7 +138,7 @@ func main() {
 //	GOOGLE_CLIENT_ID      the Google OAuth client
 //	GOOGLE_CLIENT_SECRET
 //	SESSION_KEY           32+ random bytes, e.g. from: openssl rand -base64 48
-func openAccounts(pool *pgxpool.Pool) *accounts.Accounts {
+func openAccounts(pool *pgxpool.Pool, rec *results.Recorder) *accounts.Accounts {
 	if pool == nil {
 		return nil
 	}
@@ -151,6 +151,7 @@ func openAccounts(pool *pgxpool.Pool) *accounts.Accounts {
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		SessionKey:         []byte(os.Getenv("SESSION_KEY")),
+		Eraser:             rec, // a deleted player's name leaves their saved games
 	})
 	if err != nil {
 		log.Printf("sign-in is off: %v", err)

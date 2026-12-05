@@ -52,6 +52,10 @@ type Config struct {
 
 	// Issuer is the OpenID provider. Empty means Google; tests use a fake.
 	Issuer string
+
+	// Eraser, if set, removes a deleted account's data that other modules
+	// hold (saved games).
+	Eraser Eraser
 }
 
 const googleIssuer = "https://accounts.google.com"
@@ -112,6 +116,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*Accounts, error) {
 //	POST   /auth/logout                      end the session
 //	GET    /api/me                           who is signed in
 //	POST   /api/me/username                  choose or change the username
+//	DELETE /api/me                           delete the account
 //
 // Mount it for /auth/, /api/me and /api/me/.
 func (a *Accounts) Handler() http.Handler {
@@ -121,6 +126,7 @@ func (a *Accounts) Handler() http.Handler {
 	mux.HandleFunc("POST /auth/logout", sameOrigin(a.logout))
 	mux.HandleFunc("GET /api/me", a.me)
 	mux.HandleFunc("POST /api/me/username", sameOrigin(a.setUsername))
+	mux.HandleFunc("DELETE /api/me", sameOrigin(a.deleteAccount))
 	return mux
 }
 
