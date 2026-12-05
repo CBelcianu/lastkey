@@ -32,12 +32,17 @@ type session struct {
 
 // startSession creates a session for userID and sets its cookie. The
 // database keeps only a SHA-256 of the token, so a leaked database doesn't
-// leak sessions.
+// leak sessions. The player's expired sessions are deleted at the same
+// time: nothing runs on a timer (the database may be asleep), so this is
+// when they go.
 func (a *Accounts) startSession(ctx context.Context, w http.ResponseWriter, userID int64) error {
 	token := randomToken()
 	hash := sha256.Sum256([]byte(token))
-	if _, err := a.pool.Exec(ctx, "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)",
-		hash[:], userID, a.now().Add(sessionTTL)); err != nil {
+	now := a.now()
+	b := &pgx.Batch{}
+	b.Queue("DELETE FROM sessions WHERE user_id = $1 AND expires_at <= $2", userID, now)
+	b.Queue("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)", hash[:], userID, now.Add(sessionTTL))
+	if err := a.pool.SendBatch(ctx, b).Close(); err != nil {
 		return err
 	}
 	a.setCookie(w, sessionCookie, token, "/", sessionTTL)

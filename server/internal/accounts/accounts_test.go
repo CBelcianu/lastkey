@@ -323,6 +323,13 @@ func TestLogoutAndExpiry(t *testing.T) {
 	if b.whoami().SignedIn {
 		t.Fatal("expired session still signs in")
 	}
+
+	// Signing in again deletes the expired session.
+	b.signIn("google-ada", nil)
+	s.pool.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE expires_at <= now()").Scan(&n)
+	if n != 0 {
+		t.Fatal("expired session row kept after signing in again")
+	}
 }
 
 // newSiteOn is a second game node on the same database and provider.
