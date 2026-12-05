@@ -73,7 +73,7 @@ Database tests are skipped unless `LASTKEY_TEST_DATABASE_URL` points at a
 Postgres server; each test creates and drops its own database there:
 
 ```bash
-docker run -d --rm --name lastkey-pg -p 55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine
+docker run -d --rm --name lastkey-pg -p 55432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine
 ```
 
 ```bash

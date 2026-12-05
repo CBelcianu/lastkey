@@ -37,9 +37,9 @@ backups and upgrades, and the server would no longer be disposable); SQLite
   slightly slower.
 - **Hard limits, no overage billing.** Writes that would take a project past
   1 GB fail until space is freed or the plan is upgraded. Watch the size.
-- **It runs outside DigitalOcean,** over the public internet with TLS. Pick
-  the Neon region closest to the Droplet (Frankfurt if available; not yet
-  confirmed).
+- **It runs outside DigitalOcean,** over the public internet with TLS. The
+  project is in AWS Europe Central 1 (Frankfurt), next to the Droplet's
+  `fra1`, and runs Postgres 18. Test against the same major version.
 - **Upgrading.** Neon's paid plan keeps the same connection string. Moving to
   DigitalOcean Managed Postgres instead is `pg_dump`, restore, and a new
   connection string. Move when the free limits or the wake-up delay start to
@@ -63,8 +63,10 @@ backups and upgrades, and the server would no longer be disposable); SQLite
       Check the current size slugs and prices with `doctl compute size list`.
       Prefer a bundled plan (capped monthly price) over a v5 plan (uncapped).
 - [ ] **Who may SSH in**: everyone with the key, or only from fixed IPs.
-- [ ] **Neon region**: Frankfurt, or another EU region. It must be in the
-      EU: the privacy notice says so.
+- [x] **Neon project**: created by hand in AWS Europe Central 1
+      (Frankfurt), Postgres 18. It must stay in the EU: the privacy notice
+      says so. Its direct (not pooled) connection string is kept by the
+      operator and goes into Pulumi as a secret.
 - [ ] **Google OAuth client**: create it in Google Cloud Console (see
       "Google sign-in setup" below).
 - [x] **Privacy contact**: `privacy@lastkeygame.com`, shown on `/privacy`
