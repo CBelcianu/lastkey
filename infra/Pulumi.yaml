@@ -1,0 +1,3 @@
+name: lastkey
+description: LastKey's production server on DigitalOcean
+runtime: go

@@ -1,0 +1,40 @@
+[Unit]
+Description=LastKey game node
+After=network-online.target
+Wants=network-online.target
+# Nothing to run until the first deploy; lastkey-deploy starts it.
+ConditionPathExists=/opt/lastkey/current/gamenode
+
+[Service]
+User=lastkey
+Group=lastkey
+EnvironmentFile=/etc/lastkey/env
+ExecStart=/opt/lastkey/current/gamenode -addr 127.0.0.1:8080 -static /opt/lastkey/current/web
+Restart=always
+RestartSec=2
+# One file descriptor per connected player.
+LimitNOFILE=65536
+
+# The game node only reads its release and talks to the network.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

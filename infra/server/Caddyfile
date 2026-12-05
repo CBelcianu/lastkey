@@ -1,0 +1,12 @@
+# No log directive: Caddy keeps no access logs by default, and the privacy
+# notice promises that IP addresses aren't logged.
+{{.Domain}} {
+	# Internal counters: reach them over SSH (curl localhost:8080/metrics).
+	@private path /metrics /metrics/*
+	respond @private 404
+	reverse_proxy 127.0.0.1:8080
+}
+
+www.{{.Domain}} {
+	redir https://{{.Domain}}{uri} permanent
+}

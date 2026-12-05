@@ -42,3 +42,6 @@ it when a change touches SQL or migrations.
 ```bash
 cd web && npm run check && npm run build
 ```
+```bash
+cd infra && gofmt -l . && go vet ./... && go test ./...
+```

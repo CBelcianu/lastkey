@@ -1,0 +1,101 @@
+#!/bin/bash
+# The only thing the deploy key can run (it is the key's forced command).
+#
+#   ssh deploy@<server> deploy <commit> < release.tar.gz
+#       Unpacks the release (gamenode and web/) into releases/<commit>,
+#       switches to it, restarts the game node and waits until it answers.
+#       If it doesn't, switches back to the release that was running.
+#   ssh deploy@<server> rollback
+#       Switches to the newest release other than the current one: after
+#       a deploy, the one it replaced.
+#
+# The last few releases are kept, so a rollback needs no upload.
+set -euo pipefail
+
+root=${LASTKEY_ROOT:-/opt/lastkey}
+health=${LASTKEY_HEALTH_URL:-http://127.0.0.1:8080/healthz}
+tries=${LASTKEY_HEALTH_TRIES:-40} # half a second apart
+keep=5
+
+die() {
+	echo "lastkey-deploy: $*" >&2
+	exit 1
+}
+
+current() { readlink "$root/current" 2>/dev/null | sed 's|^releases/||' || true; }
+
+# Releases from newest to oldest upload.
+releases() { ls -1t "$root/releases"; }
+
+healthy() {
+	for _ in $(seq "$tries"); do
+		curl -fsS --max-time 2 "$health" >/dev/null 2>&1 && return 0
+		sleep 0.5
+	done
+	return 1
+}
+
+switch_to() {
+	ln -sfn "releases/$1" "$root/.current.tmp"
+	mv -Tf "$root/.current.tmp" "$root/current"
+	sudo -n systemctl restart lastkey
+}
+
+activate() {
+	local rel=$1 prev
+	prev=$(current)
+	switch_to "$rel"
+	if healthy; then
+		echo "lastkey-deploy: running $rel"
+		return 0
+	fi
+	if [[ -n $prev && $prev != "$rel" ]]; then
+		switch_to "$prev"
+		healthy && die "$rel didn't start; back on $prev"
+	fi
+	die "$rel didn't start"
+}
+
+prune() {
+	local cur n=0
+	cur=$(current)
+	releases | while read -r rel; do
+		n=$((n + 1))
+		if ((n > keep)) && [[ $rel != "$cur" ]]; then
+			rm -rf "${root:?}/releases/$rel"
+		fi
+	done
+}
+
+deploy() {
+	local rel=$1 tmp
+	[[ $rel =~ ^[0-9a-f]{7,40}$ ]] || die "not a commit: $rel"
+	tmp=$(mktemp -d "$root/releases/.incoming.XXXXXX")
+	trap 'rm -rf "$tmp"' EXIT
+	tar -xzf - -C "$tmp" --no-same-owner --no-same-permissions
+	[[ -x $tmp/gamenode && -f $tmp/web/index.html ]] || die "the release needs gamenode and web/index.html"
+	chmod -R a+rX "$tmp"
+	rm -rf "${root:?}/releases/$rel"
+	mv "$tmp" "$root/releases/$rel"
+	trap - EXIT
+	activate "$rel"
+	prune
+}
+
+rollback() {
+	local cur prev
+	cur=$(current)
+	prev=$(releases | grep -vxF -- "$cur" | head -n 1 || true)
+	[[ -n $prev ]] || die "no earlier release to go back to"
+	activate "$prev"
+}
+
+set -f
+# shellcheck disable=SC2086 # split the command into words; globbing is off
+set -- ${SSH_ORIGINAL_COMMAND:-}
+set +f
+case "${1:-} $#" in
+"deploy 2") deploy "$2" ;;
+"rollback 1") rollback ;;
+*) die "usage: deploy <commit> < release.tar.gz | rollback" ;;
+esac
