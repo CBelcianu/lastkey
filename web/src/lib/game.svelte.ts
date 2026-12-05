@@ -87,6 +87,9 @@ export class Game {
   }
 
   leave() {
+    // The close handler ignores a socket that is no longer this.ws, so
+    // stop the key, ping and clock timers here.
+    this.stopTimers()
     this.ws?.close()
     this.ws = null
     this.phase = 'menu'
