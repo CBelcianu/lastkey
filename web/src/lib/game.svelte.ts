@@ -95,6 +95,21 @@ export class Game {
     this.phase = 'menu'
   }
 
+  /** Closes the connection when not in a match, so the next game opens a
+   *  new one: the server identifies the player when a connection opens. */
+  dropConnection() {
+    if (this.phase !== 'menu' && this.phase !== 'practice' && this.phase !== 'over') return
+    const ws = this.ws
+    this.stopTimers()
+    this.ws = null
+    ws?.close()
+  }
+
+  /** In a lobby or a match, where leaving the page would cost the game. */
+  get inMatch() {
+    return this.phase !== 'menu' && this.phase !== 'practice' && this.phase !== 'over' && this.phase !== 'joining'
+  }
+
   // --- typing ---
 
   get canType() {

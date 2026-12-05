@@ -44,7 +44,8 @@ body {
   line-height: 1.5;
 }
 
-button {
+button,
+a.button {
   font: inherit;
   padding: 0.6rem 1.1rem;
   border-radius: 8px;
@@ -53,7 +54,12 @@ button {
   color: var(--text);
   cursor: pointer;
 }
-button:hover {
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+button:hover,
+a.button:hover {
   border-color: var(--muted);
 }
 button.primary {
@@ -76,7 +82,11 @@ input {
   color: var(--text);
   min-width: 0;
 }
+a {
+  color: var(--accent);
+}
 input:focus,
+a:focus-visible,
 button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

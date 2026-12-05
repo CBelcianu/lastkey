@@ -1,6 +1,7 @@
 <script lang="ts">
   import { game } from './game.svelte'
   import { Mode } from './protocol'
+  import { account } from './account.svelte'
 
   function loadName() {
     try {
@@ -15,11 +16,15 @@
   const busy = $derived(game.phase === 'joining')
 
   function go(mode: number) {
-    const n = name.trim() || 'anon'
-    try {
-      localStorage.setItem('name', n)
-    } catch {
-      // storage unavailable: the name just isn't remembered
+    account.signinError = ''
+    // Signed-in players play under their username; the server ignores this.
+    const n = account.signedIn ? account.username : name.trim() || 'anon'
+    if (!account.signedIn) {
+      try {
+        localStorage.setItem('name', n)
+      } catch {
+        // storage unavailable: the name just isn't remembered
+      }
     }
     game.join(mode, n, mode === Mode.Join ? code.trim().toUpperCase() : '')
   }
@@ -31,10 +36,19 @@
     Everyone types the same text. After each round the slowest are eliminated, until one player is left.
   </p>
 
-  <label>
-    <span class="muted">Name</span>
-    <input bind:value={name} maxlength="16" placeholder="anon" autocomplete="nickname" />
-  </label>
+  {#if account.signedIn}
+    <p class="playing-as">Playing as <b>{account.username}</b></p>
+  {:else}
+    <label>
+      <span class="muted">Name</span>
+      <input bind:value={name} maxlength="16" placeholder="anon" autocomplete="nickname" />
+    </label>
+    {#if account.status === 'guest'}
+      <p class="muted signin">
+        Playing as a guest. <a href={account.signInHref()}>Sign in with Google</a> to get a rating and keep your games.
+      </p>
+    {/if}
+  {/if}
 
   <div class="actions">
     <button class="primary" disabled={busy} onclick={() => go(Mode.Quick)}>
@@ -57,6 +71,8 @@
 
   {#if game.error}
     <p class="error">{game.error}</p>
+  {:else if account.signinError}
+    <p class="error">{account.signinError}</p>
   {/if}
 </section>
 
@@ -92,6 +108,14 @@
   .join input {
     text-transform: uppercase;
     font-family: var(--font-mono);
+  }
+  .playing-as b {
+    font-family: var(--font-mono);
+    color: var(--accent);
+  }
+  .signin {
+    font-size: 0.9rem;
+    margin: 0.4rem 0 0;
   }
   .error {
     color: var(--bad);
