@@ -1,7 +1,9 @@
 # Hosting and deployment: handoff
 
-Status: **decided, not built.** This document records the hosting decisions
-for LastKey and the plan for whoever builds them next.
+Status: **built, not yet run.** The Pulumi program is in `infra/` and the
+deploy workflow in `.github/workflows/ci.yml`; [infra/README.md](../infra/README.md)
+is the runbook. This document records the hosting decisions and their
+reasons.
 
 ## Decisions
 
@@ -58,11 +60,12 @@ backups and upgrades, and the server would no longer be disposable); SQLite
 
 - [x] **Domain:** `lastkeygame.com` at INWX. Turn on auto-renew there (it
       was registered for one year) and check that WHOIS privacy is on.
-- [ ] **Exact region**: `fra1` unless there's a reason for another.
-- [ ] **Droplet size.** Start with the smallest bundled plan with 1 GB RAM.
-      Check the current size slugs and prices with `doctl compute size list`.
-      Prefer a bundled plan (capped monthly price) over a v5 plan (uncapped).
-- [ ] **Who may SSH in**: everyone with the key, or only from fixed IPs.
+- [x] **Region**: `fra1`, next to the Neon database.
+- [x] **Droplet size**: `s-1vcpu-1gb`, the smallest bundled plan with 1 GB
+      RAM (capped monthly price). Changeable in the stack config.
+- [x] **Who may SSH in**: any address, keys only. Deploys come from GitHub's
+      runners, whose addresses change; the deploy key can only run the
+      deploy command, and administrators sign in as root with their own key.
 - [x] **Neon project**: created by hand in AWS Europe Central 1
       (Frankfurt), Postgres 18. It must stay in the EU: the privacy notice
       says so. Its direct (not pooled) connection string is kept by the
@@ -121,14 +124,19 @@ Droplet is enough to launch.
 | `digitalocean.Firewall` | Inbound: 80 and 443 from anywhere, 22 from admins (or anywhere with key-only auth). Everything else closed. |
 | `digitalocean.Project` | Groups the resources in the DigitalOcean console. |
 
-Stack config (`Pulumi.prod.yaml`): `region`, `size`, `domain`,
-`adminSshPublicKey`, `deploySshPublicKey`, and secrets
-`databaseUrl`, `googleClientId`, `googleClientSecret`, `sessionKey`.
-Outputs: `ip`, `url`.
+Stack config (`Pulumi.prod.yaml`): `region`, `size`, `image`, `domain`,
+`adminSshPublicKey`, and secrets `databaseUrl`, `googleClientId`,
+`googleClientSecret`. Pulumi also makes, once, the server's SSH host key,
+the deploy key and the session key, so they survive replacing the server.
+Outputs: `ip`, `url`, `knownHosts` and `deployKey` (secret), the last two
+for the deploy workflow.
 
 The secrets reach the server as an environment file
-(`/etc/lastkey/env`, readable only by the `lastkey` user) written by
-cloud-init and loaded by the systemd unit with `EnvironmentFile=`. The game
+(`/etc/lastkey/env`, readable only by root; systemd reads it before
+starting the game node as `lastkey`) written by cloud-init and loaded with
+`EnvironmentFile=`. They are also in the Droplet's user data, which any
+process on the server can read from DigitalOcean's metadata service; the
+server runs nothing but Caddy and the game node, which has them anyway. The game
 node reads `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
 `SESSION_KEY` and `PUBLIC_URL` (`https://lastkeygame.com`, not a secret;
 from the `domain` config). Without the database it runs with guests
@@ -160,6 +168,8 @@ secret means `pulumi up`, which replaces the Droplet (it's disposable).
    Until the domain exists, use `:80` instead of the hostname (plain HTTP on
    the IP, for testing only).
 5. Let the deploy user restart only `lastkey.service` (a single sudoers rule).
+6. Install the server's host key from the Pulumi state, and the deploy key
+   for the `deploy` user, limited to one command, `lastkey-deploy`.
 
 **CI (application releases, which change often), in GitHub Actions:**
 
@@ -167,11 +177,12 @@ On every push to `main`, after tests pass:
 
 1. Build the web client (`npm ci && npm run build`).
 2. Build `gamenode` for `linux/amd64` with `CGO_ENABLED=0`.
-3. Copy both to `/opt/lastkey/releases/<commit-sha>/` over SSH with the
-   deploy key.
-4. Point the `/opt/lastkey/current` symlink at the new release, then
-   `systemctl restart lastkey`.
-5. Keep the last few releases, so a rollback is a symlink change.
+3. Send both over SSH with the deploy key to `lastkey-deploy`, which unpacks
+   them into `/opt/lastkey/releases/<commit-sha>/`, points the
+   `/opt/lastkey/current` symlink at it and restarts `lastkey`.
+4. If the new release doesn't answer `/healthz`, it switches back to the
+   previous one and the workflow fails.
+5. It keeps the last five releases, so a rollback is a symlink change.
 
 App releases deliberately don't go through Pulumi: mixing the two would make
 every deploy an infrastructure change.
@@ -185,10 +196,10 @@ secrets.
 |---|---|---|
 | `PULUMI_ACCESS_TOKEN` | Pulumi CLI | Local env, and CI if infra ever runs there |
 | `DIGITALOCEAN_TOKEN` | Pulumi DigitalOcean provider | Local env, or `pulumi config set --secret` |
-| Deploy SSH private key | GitHub Actions | GitHub repository secret |
+| Deploy SSH private key | GitHub Actions | Made by Pulumi; GitHub repository secret `DEPLOY_SSH_KEY` |
 | `DATABASE_URL` (Neon connection string) | gamenode | `pulumi config set --secret databaseUrl`; local `.env` for development |
 | Google OAuth client ID and secret | gamenode (sign-in) | Pulumi config secrets |
-| Session signing key (random, 32+ bytes) | gamenode | Pulumi config secret |
+| Session signing key (random, 32+ bytes) | gamenode | Made by Pulumi, kept in its state |
 
 ## DNS records (at INWX, by hand)
 
@@ -245,14 +256,14 @@ In Google Cloud Console, in a project for LastKey:
 ## Build order
 
 1. **Done.** Register the domain: `lastkeygame.com`.
-2. `infra/`: Pulumi Go program with the resources above; `pulumi up` on a
-   test stack, check the server comes up, `pulumi destroy`.
-3. Cloud-init: Caddy, user, systemd unit. Check `curl https://<domain>/healthz`.
-4. GitHub Actions deploy workflow; check a push to `main` updates the site.
+2. **Built.** `infra/`: Pulumi Go program with the resources above.
+3. **Built.** Cloud-init: Caddy, users, systemd unit, deploy command.
+4. **Built.** GitHub Actions workflow: tests (server against Postgres 18,
+   infra, web) on every push, then deploy of `main`.
+   Next: `pulumi up` and a first deploy (infra/README.md, "First time").
 5. Add the DNS records above at INWX and confirm HTTPS works on both names,
    and that `https://lastkeygame.com/metrics` answers 404.
-6. Write a short runbook: deploy, roll back, read logs (`journalctl -u lastkey`),
-   open pprof through an SSH tunnel.
+6. **Done.** Runbook: [infra/README.md](../infra/README.md).
 
 ## Open issues to handle before or soon after launch
 

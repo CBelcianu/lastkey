@@ -171,10 +171,12 @@ games, such as sudden jumps against a player's rating history, plus review.
 
 ## Hosting
 
-Planned: one DigitalOcean server in Europe, managed with Pulumi (Go), with
-Caddy for HTTPS and GitHub Actions for deploys. Accounts and ratings go in
-Neon's free Postgres tier; sign-in is with Google. See
-[docs/hosting-handoff.md](docs/hosting-handoff.md).
+One DigitalOcean server in Frankfurt, managed with Pulumi (Go) in
+[infra/](infra/README.md), with Caddy for HTTPS. GitHub Actions tests every
+push and deploys `main`. Accounts and ratings are in Neon's free Postgres
+tier; sign-in is with Google. Decisions and reasons:
+[docs/hosting-handoff.md](docs/hosting-handoff.md); how to run it:
+[infra/README.md](infra/README.md).
 
 ## Not built yet
 
