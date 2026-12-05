@@ -1,9 +1,10 @@
 # Accounts and ratings: design
 
-Status: **in progress.** Steps 1 to 5 of the build order are built: players
-can sign in, play under their username with their rating in the lobby, and
-quick-play games with two or more signed-in players are rated. The web
-client has no sign-in button, username page or leaderboard yet (step 6).
+Status: **in progress.** Steps 1 to 6 of the build order are built: players
+sign in with Google from the web client, choose a username, play under it
+with their rating in the lobby, see their rating change after each rated
+game, and browse the leaderboard, profiles and saved games. Account
+deletion and the privacy notice (step 7) are still to do.
 Hosting context (Neon Postgres, Google sign-in, secrets) is in
 [hosting-handoff.md](hosting-handoff.md).
 
@@ -466,8 +467,11 @@ Each step is shippable on its own.
    `PUBLIC_URL` are set. Account deletion is step 7.
 5. **Done.** Signed-in players in rooms: WebSocket auth, one game at a time
    (newest join wins), ratings in the lobby.
-6. Client: sign-in button, username page, rating on the results screen,
-   leaderboard and profile pages.
+6. **Done.** Client: sign-in button, username page, rating on the results
+   screen, leaderboard, profile (with renaming) and game pages. The game
+   node serves the client's `index.html` at any page path
+   (`/leaderboard`, `/u/{username}`, `/games/{id}`), so pages can be linked
+   and reloaded.
 7. Account deletion and the privacy notice.
 
 ## Open questions

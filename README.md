@@ -56,7 +56,8 @@ Saved data is served as JSON: `/api/modes`, `/api/leaderboard/{mode}`,
 `/api/users/{username}`, `/api/games/{id}` (the ID is in the `GameOver`
 message).
 
-Or build the client and let the game node serve it on http://localhost:8080:
+Or build the client and let the game node serve it on http://localhost:8080
+(any path that isn't a file gets the client, so its pages can be reloaded):
 
 ```bash
 cd web && npm run build && cd ../server && go run ./cmd/gamenode -static ../web/dist
@@ -110,6 +111,14 @@ cd server && go run ./cmd/loadbot -n 400 -d 50s -cheaters 0.1 -cheat clock      
    after that, one per round. 16 players take 7 rounds.
 5. After a game, a private room goes back to its lobby with the same code and
    everyone still connected, so the host can start a rematch.
+
+**Accounts and ratings.** Players can play as guests, or sign in with
+Google and choose a username. Quick-play games with at least two signed-in
+players are rated, per game mode; guests and private rooms are never rated.
+The lobby shows each player's rating, the results screen shows how it moved,
+and `/leaderboard`, `/u/{username}` and `/games/{id}` show the rest. A
+signed-in player is in one game at a time: joining in another tab takes them
+out of the first.
 
 **Practice** is a solo 15/30/60-second speed test that runs entirely in the
 browser, with no server connection. It scores the same way as a match and keeps
@@ -171,10 +180,8 @@ Neon's free Postgres tier; sign-in is with Google. See
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
-- Sign-in in the web client: a sign-in button, the username page, ratings
-  on the results screen, leaderboard and profile pages. The server side
-  works: sign in at `/auth/google/login`, and quick-play games with two or
-  more signed-in players are rated. See [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
+- Account deletion and a privacy notice, needed before launch. See
+  [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md).
 - Cross-game anti-cheat signals (speed jumps against rating history) and a
   review queue for flagged games.
 - Mobile keyboard input.
