@@ -1,10 +1,11 @@
 # Accounts and ratings: design
 
-Status: **in progress.** Steps 1 to 6 of the build order are built: players
+Status: **built.** All seven steps of the build order are done: players
 sign in with Google from the web client, choose a username, play under it
 with their rating in the lobby, see their rating change after each rated
-game, and browse the leaderboard, profiles and saved games. Account
-deletion and the privacy notice (step 7) are still to do.
+game, browse the leaderboard, profiles and saved games, and can delete their
+account. The privacy notice is at `/privacy`; its contact address is still
+to be filled in (`web/src/lib/site.ts`) before launch.
 Hosting context (Neon Postgres, Google sign-in, secrets) is in
 [hosting-handoff.md](hosting-handoff.md).
 
@@ -273,11 +274,29 @@ rating: `[u8 id][str8 name][u8 flags][u16 rating]`.
 - **Stored per user:** Google `sub`, username, timestamps, ratings and game
   history. **Not stored:** email, real name, profile picture. Requesting only
   the `openid` scope means Google doesn't even send them.
-- **Delete account** (`DELETE /api/me`) removes the user, their sessions and
-  ratings. Past games keep their placements, with the player shown as
-  "deleted player".
+- **Delete account** (`DELETE /api/me`, from the player's profile) removes
+  the user, their sessions and ratings in one transaction. Past games keep
+  the placement, disqualification and rating numbers (other players'
+  results depend on them) and lose the name: the seat is marked
+  `account_deleted` and shown as "deleted player".
+  - `accounts` doesn't touch the games tables: it takes an `Eraser`
+    (`results.Recorder`), whose `EraseUser` runs inside the transaction and
+    `UserErased` after it commits, to drop cached answers.
+  - The transaction locks the users row first. A game being saved with the
+    player at that moment waits, fails its foreign key check, and is
+    retried; a save that finds the account gone stores the seat as deleted.
+    So no name survives, whatever the timing.
+  - API answers aren't cached by browsers (`no-store`); the server's own
+    cache is cleared on deletion, so profiles and games update at once.
+  - Other game nodes may trust a cached session for up to 5 minutes; games
+    played then are saved as deleted seats.
+- **Expired sessions** are deleted the next time the player signs in (nothing
+  runs on a timer, so Neon can sleep), or with the account.
 - The session cookie is strictly necessary, so no cookie banner is needed.
-  A short privacy notice page is still needed before launch.
+- **Privacy notice** at `/privacy` (`web/src/lib/Privacy.svelte`). It makes
+  promises the deployment must keep: no IP addresses in logs (Caddy access
+  logs stay off), and the database and server in the EU. Update its date in
+  `web/src/lib/site.ts` whenever it changes.
 
 ## 4. Data model
 
@@ -472,7 +491,8 @@ Each step is shippable on its own.
    node serves the client's `index.html` at any page path
    (`/leaderboard`, `/u/{username}`, `/games/{id}`), so pages can be linked
    and reloaded.
-7. Account deletion and the privacy notice.
+7. **Done.** Account deletion (with saved games anonymised) and the privacy
+   notice at `/privacy`.
 
 ## Open questions
 

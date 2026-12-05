@@ -63,9 +63,12 @@ backups and upgrades, and the server would no longer be disposable); SQLite
       Check the current size slugs and prices with `doctl compute size list`.
       Prefer a bundled plan (capped monthly price) over a v5 plan (uncapped).
 - [ ] **Who may SSH in**: everyone with the key, or only from fixed IPs.
-- [ ] **Neon region**: confirm a Frankfurt (or nearby European) region.
+- [ ] **Neon region**: Frankfurt, or another EU region. It must be in the
+      EU: the privacy notice says so.
 - [ ] **Google OAuth client**: create it in Google Cloud Console (see
       "Google sign-in setup" below).
+- [ ] **Privacy contact**: the email address for privacy requests, shown on
+      `/privacy`. Set `operator.contact` in `web/src/lib/site.ts`.
 
 ## Target architecture (one server)
 
@@ -149,6 +152,8 @@ secret means `pulumi up`, which replaces the Droplet (it's disposable).
    }
    ```
    Caddy gets certificates for both names once DNS points at the server.
+   **Don't add a `log` directive:** Caddy keeps no access logs by default,
+   and the privacy notice promises that IP addresses aren't logged.
    Until the domain exists, use `:80` instead of the hostname (plain HTTP on
    the IP, for testing only).
 5. Let the deploy user restart only `lastkey.service` (a single sudoers rule).
@@ -204,8 +209,7 @@ In Google Cloud Console, in a project for LastKey:
 
 1. **OAuth consent screen:** external; app name "LastKey"; home page
    `https://lastkeygame.com`; authorized domain `lastkeygame.com`; privacy
-   policy `https://lastkeygame.com/privacy` (the page is step 7 of the
-   accounts build order); scopes: only `openid`. With only `openid`, Google
+   policy `https://lastkeygame.com/privacy`; scopes: only `openid`. With only `openid`, Google
    doesn't require app verification, but the app must be **published** (not
    left in "Testing") for anyone outside the test-user list to sign in.
 2. **OAuth client:** type "Web application", authorized redirect URI
