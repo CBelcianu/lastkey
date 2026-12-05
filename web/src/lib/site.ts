@@ -1,8 +1,9 @@
-/** Who runs LastKey, for the privacy notice. Fill in `contact` before
- *  launch: data protection law requires a way to reach the operator. */
+/** Who runs LastKey, for the privacy notice. Data protection law requires
+ *  a way to reach the operator; the address forwards through ImprovMX
+ *  (docs/hosting-handoff.md). */
 export const operator = {
   name: 'Catalin Belcianu',
-  contact: '', // an email address for privacy requests
+  contact: 'privacy@lastkeygame.com',
 }
 
 /** When the privacy notice last changed. */

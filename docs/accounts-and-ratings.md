@@ -4,8 +4,7 @@ Status: **built.** All seven steps of the build order are done: players
 sign in with Google from the web client, choose a username, play under it
 with their rating in the lobby, see their rating change after each rated
 game, browse the leaderboard, profiles and saved games, and can delete their
-account. The privacy notice is at `/privacy`; its contact address is still
-to be filled in (`web/src/lib/site.ts`) before launch.
+account. The privacy notice is at `/privacy`.
 Hosting context (Neon Postgres, Google sign-in, secrets) is in
 [hosting-handoff.md](hosting-handoff.md).
 

@@ -180,8 +180,6 @@ Neon's free Postgres tier; sign-in is with Google. See
 
 - Matchmaking by rating across several game nodes (Redis), and a router that
   sends players to the node that owns their match.
-- A contact address for privacy requests on `/privacy`
-  (`web/src/lib/site.ts`), needed before launch.
 - Cross-game anti-cheat signals (speed jumps against rating history) and a
   review queue for flagged games.
 - Mobile keyboard input.

@@ -67,8 +67,9 @@ backups and upgrades, and the server would no longer be disposable); SQLite
       EU: the privacy notice says so.
 - [ ] **Google OAuth client**: create it in Google Cloud Console (see
       "Google sign-in setup" below).
-- [ ] **Privacy contact**: the email address for privacy requests, shown on
-      `/privacy`. Set `operator.contact` in `web/src/lib/site.ts`.
+- [x] **Privacy contact**: `privacy@lastkeygame.com`, shown on `/privacy`
+      (`web/src/lib/site.ts`). It forwards to the operator's own mailbox
+      through ImprovMX (free plan, receive only).
 
 ## Target architecture (one server)
 
@@ -199,9 +200,18 @@ survives replacing the Droplet, so they never need changing.
 | `lastkeygame.com` | CAA | `0 issue "letsencrypt.org"` | Only Let's Encrypt (Caddy's default) may issue certificates for the domain |
 | `lastkeygame.com` | TXT | `v=spf1 -all` | The domain sends no email; receivers can reject mail forged from it |
 | `_dmarc.lastkeygame.com` | TXT | `v=DMARC1; p=reject` | Same, for receivers that check DMARC |
+| `lastkeygame.com` | MX | `10 mx1.improvmx.com` | Receives mail for `privacy@`, forwarded by ImprovMX |
+| `lastkeygame.com` | MX | `20 mx2.improvmx.com` | Backup for the above |
 
-No AAAA record: DigitalOcean reserved IPs are IPv4 only. If email is ever
-sent from the domain, replace the SPF and DMARC records first.
+No AAAA record: DigitalOcean reserved IPs are IPv4 only.
+
+Email is receive only: ImprovMX forwards `privacy@lastkeygame.com` and
+nothing else (no catch-all, which would only collect spam). The MX records
+don't depend on the server, so they can be added any time. Replies go out
+from the operator's own mailbox, so the SPF and DMARC records above stay
+as they are. If email is ever sent as the domain (for example through
+ImprovMX's paid SMTP), add the sender to SPF first, e.g.
+`v=spf1 include:spf.improvmx.com -all`, and set up DKIM.
 
 ## Google sign-in setup
 
