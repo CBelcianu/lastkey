@@ -1,4 +1,4 @@
-import { get, post } from './api'
+import { del, get, post } from './api'
 import { game } from './game.svelte'
 
 /** loading: asking the server; guest: not signed in; pending: signed in with
@@ -29,6 +29,8 @@ class Account {
   /** Why the last sign-in didn't work, from the ?signin= the server sent
    *  the player back with. */
   signinError = $state('')
+  /** Something to tell the player on the menu, such as a deleted account. */
+  notice = $state('')
 
   signedIn = $derived(this.status === 'signed-in')
 
@@ -85,6 +87,16 @@ class Account {
     const r = await post<null>('/auth/logout')
     if (!r.ok) return r.error
     this.set('guest', '')
+    return ''
+  }
+
+  /** Deletes the account for good. Returns an error message, or '' once
+   *  deleted (and signed out). */
+  async deleteAccount(): Promise<string> {
+    const r = await del<null>('/api/me')
+    if (!r.ok && r.status !== 401) return r.error
+    this.set('guest', '')
+    this.notice = 'Your account was deleted.'
     return ''
   }
 

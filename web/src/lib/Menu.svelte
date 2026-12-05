@@ -17,6 +17,7 @@
 
   function go(mode: number) {
     account.signinError = ''
+    account.notice = ''
     // Signed-in players play under their username; the server ignores this.
     const n = account.signedIn ? account.username : name.trim() || 'anon'
     if (!account.signedIn) {
@@ -73,6 +74,8 @@
     <p class="error">{game.error}</p>
   {:else if account.signinError}
     <p class="error">{account.signinError}</p>
+  {:else if account.notice}
+    <p class="muted" role="status">{account.notice}</p>
   {/if}
 </section>
 

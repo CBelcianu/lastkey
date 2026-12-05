@@ -1,0 +1,76 @@
+<script lang="ts">
+  import { account } from './account.svelte'
+  import { router } from './router.svelte'
+
+  let open = $state(false)
+  let typed = $state('')
+  let busy = $state(false)
+  let error = $state('')
+  const confirmed = $derived(typed.trim().toLowerCase() === account.username.toLowerCase())
+
+  async function remove(e: SubmitEvent) {
+    e.preventDefault()
+    busy = true
+    error = await account.deleteAccount()
+    busy = false
+    if (!error) router.navigate('/')
+  }
+</script>
+
+<section>
+  {#if !open}
+    <button class="quiet" onclick={() => (open = true)}>Delete account…</button>
+  {:else}
+    <h3>Delete your account</h3>
+    <p class="muted">
+      This deletes your account, ratings and sessions now, and can't be undone. Your past games stay in the history as
+      "deleted player", with nothing that leads back to you. See <a href="/privacy">Privacy</a>.
+    </p>
+    <form onsubmit={remove}>
+      <label>
+        <span class="muted">Type your username, <b>{account.username}</b>, to confirm</span>
+        <input bind:value={typed} autocomplete="off" spellcheck="false" aria-label="Your username" />
+      </label>
+      <div class="actions">
+        <button class="danger" disabled={!confirmed || busy}>{busy ? 'Deleting…' : 'Delete my account'}</button>
+        <button type="button" onclick={() => ((open = false), (typed = ''), (error = ''))}>Cancel</button>
+      </div>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+    </form>
+  {/if}
+</section>
+
+<style>
+  section {
+    margin-top: 2.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  h3 {
+    margin: 0 0 0.3rem;
+  }
+  label {
+    display: grid;
+    gap: 0.3rem;
+    max-width: 360px;
+  }
+  .actions {
+    display: flex;
+    gap: 0.6rem;
+    margin-top: 1rem;
+  }
+  .quiet {
+    padding: 0.3rem 0.7rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .danger {
+    background: var(--bad);
+    border-color: var(--bad);
+    color: #fff;
+    font-weight: 600;
+  }
+  .error {
+    color: var(--bad);
+  }
+</style>

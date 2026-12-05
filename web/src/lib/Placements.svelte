@@ -3,6 +3,7 @@
     name: string
     href?: string // the player's profile, if signed in
     guest: boolean
+    deleted?: boolean // shown as "deleted player"
     disqualified: boolean
     you?: boolean
     before?: number // rating before and after, for rated signed-in players
@@ -22,7 +23,8 @@
     <li class:you={row.you} class:winner={i === 0}>
       <span class="place">#{i + 1}</span>
       <span class="name">
-        {#if row.href}<a href={row.href}>{row.name}</a>{:else}{row.name}{/if}
+        {#if row.deleted}<span class="muted deleted">deleted player</span>
+        {:else if row.href}<a href={row.href}>{row.name}</a>{:else}{row.name}{/if}
         {#if row.guest}<span class="muted tag">guest</span>{/if}
         {#if row.disqualified}<span class="tag dq">disqualified</span>{/if}
       </span>
@@ -74,6 +76,9 @@
   }
   a {
     color: var(--text);
+  }
+  .deleted {
+    font-style: italic;
   }
   .tag {
     font-size: 0.8rem;

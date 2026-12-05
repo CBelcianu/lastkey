@@ -31,7 +31,8 @@
         rows={g.players.map((p) => ({
           name: p.name,
           href: p.signedIn ? paths.profile(p.name) : undefined,
-          guest: !p.signedIn,
+          guest: !p.signedIn && !p.deleted,
+          deleted: p.deleted,
           disqualified: p.disqualified,
           before: p.ratingBefore,
           after: p.ratingAfter,

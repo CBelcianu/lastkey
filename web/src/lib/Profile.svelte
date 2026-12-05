@@ -5,6 +5,7 @@
   import { account } from './account.svelte'
   import RatingChange from './RatingChange.svelte'
   import UsernameForm from './UsernameForm.svelte'
+  import DeleteAccount from './DeleteAccount.svelte'
 
   let { username }: { username: string } = $props()
 
@@ -77,6 +78,8 @@
           {/each}
         </ul>
       {/if}
+
+      {#if own}<DeleteAccount />{/if}
     {/if}
   {/await}
 </section>

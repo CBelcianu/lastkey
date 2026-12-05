@@ -37,6 +37,7 @@ export interface SavedGame {
     placement: number
     name: string
     signedIn: boolean // name is a username
+    deleted: boolean // the player has since deleted their account; name is empty
     disqualified: boolean
     ratingBefore?: number
     ratingAfter?: number

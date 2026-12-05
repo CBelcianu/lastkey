@@ -6,6 +6,10 @@ export async function get<T>(path: string): Promise<Result<T>> {
   return call<T>(path, {})
 }
 
+export async function del<T>(path: string): Promise<Result<T>> {
+  return call<T>(path, { method: 'DELETE' })
+}
+
 export async function post<T>(path: string, body?: unknown): Promise<Result<T>> {
   return call<T>(path, {
     method: 'POST',
