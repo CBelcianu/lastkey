@@ -96,7 +96,7 @@ func main() {
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	if *static != "" {
-		mux.Handle("/", http.FileServer(http.Dir(*static)))
+		mux.Handle("/", server.Static(*static))
 	}
 
 	if *pprofAddr != "" {
