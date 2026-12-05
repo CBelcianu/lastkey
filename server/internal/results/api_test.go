@@ -197,3 +197,22 @@ func TestModesAndUnavailableDatabase(t *testing.T) {
 		t.Fatalf("status %d, want 503", code)
 	}
 }
+
+func TestBrowsersDontKeepSavedData(t *testing.T) {
+	pool := dbtest.New(t)
+	ada := newUser(t, pool, "ada")
+	res := result("royale", true, ada, 0)
+	record(pool, res)
+	rec := results.NewForTest(pool, 8, time.Millisecond)
+	defer rec.Close()
+	h := rec.Handler()
+	for _, path := range []string{"/api/users/ada", "/api/games/" + res.GameID.String(), "/api/leaderboard/royale"} {
+		for range 2 { // from the database, then from the cache
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest("GET", path, nil))
+			if rr.Code != 200 || rr.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s: status %d, Cache-Control %q", path, rr.Code, rr.Header().Get("Cache-Control"))
+			}
+		}
+	}
+}

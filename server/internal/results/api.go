@@ -21,7 +21,7 @@ import (
 const (
 	leaderboardTTL  = time.Minute
 	profileTTL      = time.Minute
-	gameTTL         = 10 * time.Minute // a saved game never changes
+	gameTTL         = 10 * time.Minute // a saved game changes only when a player deletes their account, which clears this cache
 	gameNotFoundTTL = 2 * time.Second  // clients poll for a game the worker hasn't saved yet
 	leaderboardSize = 100
 	recentGames     = 20
@@ -230,7 +230,7 @@ func (r *Recorder) gameByID(w http.ResponseWriter, req *http.Request) {
 // for ttl, not found briefly, errors not at all.
 func (r *Recorder) cached(w http.ResponseWriter, req *http.Request, key string, ttl time.Duration, load func(context.Context) (any, error)) {
 	if e, ok := r.cache.get(key); ok {
-		writeJSON(w, e.status, e.body, e.maxAge)
+		writeJSON(w, e.status, e.body, 0)
 		return
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), readTimeout)
@@ -245,8 +245,11 @@ func (r *Recorder) cached(w http.ResponseWriter, req *http.Request, key string, 
 		writeError(w, http.StatusServiceUnavailable, "game history is unavailable right now")
 	default:
 		body, _ := json.Marshal(v)
-		r.cache.put(key, cacheEntry{status: http.StatusOK, body: body, maxAge: ttl}, ttl)
-		writeJSON(w, http.StatusOK, body, ttl)
+		r.cache.put(key, cacheEntry{status: http.StatusOK, body: body}, ttl)
+		// Browsers don't keep it: a deleted account must vanish from
+		// profiles and games at once, and this cache already spares the
+		// database.
+		writeJSON(w, http.StatusOK, body, 0)
 	}
 }
 
@@ -281,7 +284,6 @@ type ttlCache struct {
 type cacheEntry struct {
 	status  int
 	body    []byte
-	maxAge  time.Duration // for the Cache-Control header
 	expires time.Time
 }
 
