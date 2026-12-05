@@ -5,6 +5,7 @@ export type Route =
   | { page: 'leaderboard'; mode: string } // '' for the first mode
   | { page: 'profile'; username: string }
   | { page: 'game'; id: string }
+  | { page: 'privacy' }
   | { page: 'notfound' }
 
 export function parse(path: string): Route {
@@ -19,6 +20,7 @@ export function parse(path: string): Route {
   if (first === 'leaderboard' && parts.length <= 2) return { page: 'leaderboard', mode: second ?? '' }
   if (first === 'u' && parts.length === 2) return { page: 'profile', username: second }
   if (first === 'games' && parts.length === 2) return { page: 'game', id: second }
+  if (first === 'privacy' && parts.length === 1) return { page: 'privacy' }
   return { page: 'notfound' }
 }
 

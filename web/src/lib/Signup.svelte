@@ -8,7 +8,7 @@
   <h2>Choose a username</h2>
   <p class="muted">
     You're signed in with Google. Pick the name you'll play and be ranked under. Your Google name and email are never
-    shown or stored.
+    shown or stored (see <a href="/privacy">Privacy</a>).
   </p>
   <UsernameForm submitLabel="Start playing" oncancel={onskip} />
 </section>

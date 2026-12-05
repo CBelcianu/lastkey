@@ -10,6 +10,7 @@
   import Leaderboard from './lib/Leaderboard.svelte'
   import Profile from './lib/Profile.svelte'
   import GamePage from './lib/GamePage.svelte'
+  import Privacy from './lib/Privacy.svelte'
   import { account } from './lib/account.svelte'
   import { paths, router } from './lib/router.svelte'
 
@@ -49,6 +50,8 @@
     {#key router.route.username}<Profile username={router.route.username} />{/key}
   {:else if router.route.page === 'game'}
     <GamePage id={router.route.id} />
+  {:else if router.route.page === 'privacy'}
+    <Privacy />
   {:else if router.route.page === 'notfound'}
     <section class="notfound">
       <h2>Page not found</h2>
@@ -68,6 +71,12 @@
     <Arena />
   {/if}
 </main>
+
+{#if !game.inMatch}
+  <footer>
+    <a href="/privacy">Privacy</a>
+  </footer>
+{/if}
 
 <style>
   header {
@@ -105,6 +114,15 @@
   .notfound {
     max-width: 460px;
     margin: 2rem auto 0;
+  }
+  footer {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 1rem 16px 2rem;
+    font-size: 0.85rem;
+  }
+  footer a {
+    color: var(--muted);
   }
   main {
     max-width: 960px;
