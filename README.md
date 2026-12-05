@@ -24,7 +24,7 @@ web/                          Svelte 5 + Vite client
 
 ## Run it
 
-Server (needs Go 1.24+):
+Server (needs Go 1.26+):
 
 ```bash
 cd server && go run ./cmd/gamenode -fill-wait 3s

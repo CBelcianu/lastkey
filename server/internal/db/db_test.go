@@ -70,6 +70,22 @@ func TestOpenAppliesTheSchemaOnce(t *testing.T) {
 	}
 }
 
+// Neon's connection strings ask for channel binding, which older drivers
+// passed to the server as an unknown setting, failing every connection.
+func TestOpenAcceptsNeonConnectionStrings(t *testing.T) {
+	url := dbtest.NewEmpty(t)
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	// "prefer", not Neon's "require": the test database may not use TLS.
+	pool, err := db.Open(ctx, url+sep+"channel_binding=prefer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+}
+
 func TestNodesStartingTogetherMigrateOneAtATime(t *testing.T) {
 	url := dbtest.NewEmpty(t)
 	var wg sync.WaitGroup
