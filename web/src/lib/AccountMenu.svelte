@@ -1,5 +1,6 @@
 <script lang="ts">
   import { account } from './account.svelte'
+  import { paths } from './router.svelte'
 
   /** onchoose, if set, offers a new player the username page again. */
   let { onchoose }: { onchoose?: () => void } = $props()
@@ -16,7 +17,7 @@
   {:else if account.status === 'pending' && onchoose}
     <button onclick={onchoose}>Choose a username</button>
   {:else if account.status === 'signed-in'}
-    <span class="me">{account.username}</span>
+    <a class="me" href={paths.profile(account.username)}>{account.username}</a>
     <button class="quiet" onclick={signOut}>Sign out</button>
   {/if}
   {#if error}<span class="error" role="alert">{error}</span>{/if}
@@ -31,6 +32,8 @@
   }
   .me {
     font-family: var(--font-mono);
+    color: var(--text);
+    text-decoration: none;
   }
   .button,
   button {

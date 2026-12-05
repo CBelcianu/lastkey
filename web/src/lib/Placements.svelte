@@ -1,0 +1,86 @@
+<script lang="ts" module>
+  export interface PlacementRow {
+    name: string
+    href?: string // the player's profile, if signed in
+    guest: boolean
+    disqualified: boolean
+    you?: boolean
+    before?: number // rating before and after, for rated signed-in players
+    after?: number
+  }
+</script>
+
+<script lang="ts">
+  import RatingChange from './RatingChange.svelte'
+
+  /** A game's finishing order, winner first. */
+  let { rows }: { rows: PlacementRow[] } = $props()
+</script>
+
+<ol>
+  {#each rows as row, i (i)}
+    <li class:you={row.you} class:winner={i === 0}>
+      <span class="place">#{i + 1}</span>
+      <span class="name">
+        {#if row.href}<a href={row.href}>{row.name}</a>{:else}{row.name}{/if}
+        {#if row.guest}<span class="muted tag">guest</span>{/if}
+        {#if row.disqualified}<span class="tag dq">disqualified</span>{/if}
+      </span>
+      {#if row.before !== undefined && row.after !== undefined}
+        <RatingChange before={row.before} after={row.after} />
+      {/if}
+    </li>
+  {/each}
+</ol>
+
+<style>
+  ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.3rem;
+  }
+  li {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 6px;
+  }
+  li.winner {
+    background: var(--surface);
+    font-weight: 600;
+  }
+  li.winner .name,
+  li.winner a {
+    color: var(--accent);
+  }
+  li.you {
+    outline: 1px solid var(--you);
+  }
+  .place {
+    width: 2.5rem;
+    flex: none;
+    font-family: var(--font-mono);
+    color: var(--muted);
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  a {
+    color: var(--text);
+  }
+  .tag {
+    font-size: 0.8rem;
+    font-weight: normal;
+    margin-left: 0.4rem;
+  }
+  .dq {
+    color: var(--bad);
+  }
+</style>
