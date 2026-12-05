@@ -186,6 +186,7 @@ type gameSeatJS struct {
 	Placement    int    `json:"placement"`
 	Name         string `json:"name"`
 	SignedIn     bool   `json:"signedIn"` // Name is a username, not a guest's chosen name
+	Deleted      bool   `json:"deleted"`  // the player has since deleted their account; Name is empty
 	Disqualified bool   `json:"disqualified"`
 	RatingBefore *int   `json:"ratingBefore,omitempty"`
 	RatingAfter  *int   `json:"ratingAfter,omitempty"`
@@ -209,7 +210,7 @@ func (r *Recorder) gameByID(w http.ResponseWriter, req *http.Request) {
 		}
 		// Anti-cheat flags stay private; only disqualification is public.
 		rows, err := r.pool.Query(ctx, `SELECT gp.placement, coalesce(u.username, gp.name), u.id IS NOT NULL,
-				gp.disqualified, gp.display_before, gp.display_after
+				gp.account_deleted, gp.disqualified, gp.display_before, gp.display_after
 			FROM game_players gp LEFT JOIN users u ON u.id = gp.user_id
 			WHERE gp.game_id = $1 ORDER BY gp.placement`, id)
 		if err != nil {
@@ -217,7 +218,7 @@ func (r *Recorder) gameByID(w http.ResponseWriter, req *http.Request) {
 		}
 		out.Players = []gameSeatJS{}
 		var s gameSeatJS
-		_, err = pgx.ForEachRow(rows, []any{&s.Placement, &s.Name, &s.SignedIn, &s.Disqualified, &s.RatingBefore, &s.RatingAfter}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&s.Placement, &s.Name, &s.SignedIn, &s.Deleted, &s.Disqualified, &s.RatingBefore, &s.RatingAfter}, func() error {
 			out.Players = append(out.Players, s)
 			return nil
 		})
@@ -296,6 +297,12 @@ func (c *ttlCache) get(key string) (cacheEntry, bool) {
 		return cacheEntry{}, false
 	}
 	return e, true
+}
+
+func (c *ttlCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.entries)
 }
 
 func (c *ttlCache) put(key string, e cacheEntry, ttl time.Duration) {

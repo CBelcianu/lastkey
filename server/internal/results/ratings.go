@@ -80,6 +80,16 @@ func (c *ratingCache) get(k ratingKey) (shownRating, bool) {
 	return e, true
 }
 
+func (c *ratingCache) forgetUser(id int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.entries {
+		if k.userID == id {
+			delete(c.entries, k)
+		}
+	}
+}
+
 func (c *ratingCache) put(k ratingKey, e shownRating, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

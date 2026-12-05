@@ -206,8 +206,11 @@ func TestDeletedAccountsPlayOnAsGuests(t *testing.T) {
 	pool.Exec(ctx, "DELETE FROM users WHERE id = $1", cy)
 	res := result("royale", true, cy, ada, bob)
 	record(pool, res)
-	if n := count(t, pool, "SELECT count(*) FROM game_players WHERE game_id = $1 AND user_id IS NULL", res.GameID); n != 1 {
-		t.Fatal("the deleted account was not saved as a guest")
+	if n := count(t, pool, "SELECT count(*) FROM game_players WHERE game_id = $1 AND user_id IS NULL AND name = '' AND account_deleted", res.GameID); n != 1 {
+		t.Fatal("the deleted account was not saved without its name")
+	}
+	if n := count(t, pool, "SELECT count(*) FROM game_players WHERE game_id = $1 AND account_deleted", res.GameID); n != 1 {
+		t.Fatal("players who still have accounts were marked deleted")
 	}
 	if _, ok := ratingOf(t, pool, ada, "royale"); !ok {
 		t.Fatal("the game should still be rated for the two remaining players")

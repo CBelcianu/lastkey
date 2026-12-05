@@ -45,10 +45,17 @@ func (r *Recorder) save(ctx context.Context, res game.Result) (rated bool, err e
 			res.GameID, res.Mode, rated, int16(res.Rounds), res.EndedAt)
 		for i, p := range res.Placements {
 			s := seats[i]
-			b.Queue(`INSERT INTO game_players
-				(game_id, placement, user_id, name, disqualified, flags,
+			// A player whose account was deleted since the game is saved
+			// the way EraseUser leaves past games: no ID, no name.
+			b.Queue(`WITH acct AS (SELECT (SELECT id FROM users WHERE id = $3) AS id)
+				INSERT INTO game_players
+				(game_id, placement, user_id, name, account_deleted, disqualified, flags,
 				 state_before, state_after, display_before, display_after)
-				VALUES ($1, $2, (SELECT id FROM users WHERE id = $3), $4, $5, $6, $7, $8, $9, $10)`,
+				SELECT $1, $2, acct.id,
+					CASE WHEN $3 <> 0 AND acct.id IS NULL THEN '' ELSE $4 END,
+					$3 <> 0 AND acct.id IS NULL,
+					$5, $6, $7, $8, $9, $10
+				FROM acct`,
 				res.GameID, int16(i+1), p.UserID, p.Name, p.Disqualified, flagsJSON(p),
 				jsonOrNull(s.before), jsonOrNull(s.after), s.displayBefore, s.displayAfter)
 		}
