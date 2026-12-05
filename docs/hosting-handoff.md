@@ -11,7 +11,8 @@ for LastKey and the plan for whoever builds them next.
 | Infrastructure as code | **Pulumi, written in Go**, from day one | The server can be rebuilt with one command, and its setup is reviewed like code. Same language as the game server. |
 | Pulumi state | **Pulumi Cloud** (free individual tier) | Simplest; no storage bucket to manage. |
 | Region | **Europe.** Default `fra1` (Frankfurt); `ams3` (Amsterdam) or `lon1` (London) also fine | Most players are expected in Europe; latency affects every keystroke. |
-| Domain | A subdomain of a personal domain, e.g. `lastkey.cbelcianu.com` | Main domain hosts the personal site. A subdomain costs nothing extra and can be redirected later if LastKey gets its own domain. |
+| Domain | **`lastkeygame.com`**, registered at INWX (December 2026, 1-year period). The game is served on the bare domain; `www.lastkeygame.com` redirects to it. | Its own name, so sign-in, links and cookies never depend on another site. |
+| DNS | **Stays at INWX**; two records added by hand (below) | The reserved IP never changes, so the records are set once. No Cloudflare account or API token to manage. |
 | Database | **Neon free tier** (serverless Postgres), using **plain Postgres only** | Accounts and ratings need durable storage. Free: 1 GB storage and 100 compute-hours per month per project. Keeping the game server free of data means it stays disposable. Plain Postgres keeps the move to a paid database a dump, restore and connection-string change. |
 | Sign-in | **Sign in with Google** for now | Most players already have a Google account; no passwords to store. Guests can still play; only signed-in players are rated. |
 
@@ -55,18 +56,16 @@ backups and upgrades, and the server would no longer be disposable); SQLite
 
 ### Open decisions
 
-- [ ] **Domain spelling and registrar.** Check the spelling: the name is
-      `cbelcianu`. Buying at Cloudflare lets Pulumi manage the DNS record too;
-      with another registrar the record is added by hand (or DNS is moved to
-      Cloudflare, which is free).
+- [x] **Domain:** `lastkeygame.com` at INWX. Turn on auto-renew there (it
+      was registered for one year) and check that WHOIS privacy is on.
 - [ ] **Exact region**: `fra1` unless there's a reason for another.
 - [ ] **Droplet size.** Start with the smallest bundled plan with 1 GB RAM.
       Check the current size slugs and prices with `doctl compute size list`.
       Prefer a bundled plan (capped monthly price) over a v5 plan (uncapped).
 - [ ] **Who may SSH in**: everyone with the key, or only from fixed IPs.
 - [ ] **Neon region**: confirm a Frankfurt (or nearby European) region.
-- [ ] **Google OAuth client**: create it in Google Cloud Console once the
-      domain is known; the redirect URI must use the final hostname.
+- [ ] **Google OAuth client**: create it in Google Cloud Console (see
+      "Google sign-in setup" below).
 
 ## Target architecture (one server)
 
@@ -93,9 +92,12 @@ player ──HTTPS/WSS──▶ Caddy :443 ──▶ gamenode 127.0.0.1:8080 ─
   through the non-blocking `Hub.OnResult` hook; a background worker in the
   same process saves results and updates ratings in batches. With several
   game nodes, that worker moves behind a queue (Redis).
-- **Sessions:** the browser holds a session cookie scoped to the game's
-  hostname only (not the parent domain), so the personal site on the main
-  domain can't read it.
+- **Sessions:** the browser holds a session cookie scoped to
+  `lastkeygame.com` only (host-only, no `Domain` attribute), so no subdomain
+  ever receives it. `www` only redirects, so it never needs the cookie.
+- **Private endpoints:** `/metrics` is served by the game node on the same
+  port as the game, so Caddy must refuse it (see the Caddyfile below). pprof
+  is on a separate localhost port and never proxied.
 
 Capacity: in the load test, one 4-core machine held 2,000 concurrent players
 at about 180 MB of memory while also running the bots. The smallest 1 GB
@@ -112,10 +114,9 @@ Droplet is enough to launch.
 | `digitalocean.ReservedIp` | A static IP that survives replacing the Droplet, so DNS never has to change. Free while assigned. |
 | `digitalocean.Firewall` | Inbound: 80 and 443 from anywhere, 22 from admins (or anywhere with key-only auth). Everything else closed. |
 | `digitalocean.Project` | Groups the resources in the DigitalOcean console. |
-| `cloudflare.DnsRecord` (optional) | Only if the domain's DNS is on Cloudflare: `A lastkey -> reserved IP`, not proxied at first. |
 
 Stack config (`Pulumi.prod.yaml`): `region`, `size`, `domain`,
-`adminSshPublicKey`, `deploySshPublicKey`, `manageDns` (bool), and secrets
+`adminSshPublicKey`, `deploySshPublicKey`, and secrets
 `databaseUrl`, `googleClientId`, `googleClientSecret`, `sessionKey`.
 Outputs: `ip`, `url`.
 
@@ -123,8 +124,8 @@ The secrets reach the server as an environment file
 (`/etc/lastkey/env`, readable only by the `lastkey` user) written by
 cloud-init and loaded by the systemd unit with `EnvironmentFile=`. The game
 node reads `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
-`SESSION_KEY` and `PUBLIC_URL` (e.g. `https://lastkey.cbelcianu.com`, not a
-secret; from the `domain` config). Without the database it runs with guests
+`SESSION_KEY` and `PUBLIC_URL` (`https://lastkeygame.com`, not a secret;
+from the `domain` config). Without the database it runs with guests
 only and saves nothing; without the Google settings, sign-in is off. Changing a
 secret means `pulumi up`, which replaces the Droplet (it's disposable).
 
@@ -137,10 +138,17 @@ secret means `pulumi up`, which replaces the Droplet (it's disposable).
    as `lastkey`, with `Restart=always`.
 4. Write `/etc/caddy/Caddyfile`:
    ```
-   lastkey.cbelcianu.com {
+   lastkeygame.com {
+       # Internal counters: reach them over SSH (curl localhost:8080/metrics).
+       @private path /metrics /metrics/*
+       respond @private 404
        reverse_proxy 127.0.0.1:8080
    }
+   www.lastkeygame.com {
+       redir https://lastkeygame.com{uri} permanent
+   }
    ```
+   Caddy gets certificates for both names once DNS points at the server.
    Until the domain exists, use `:80` instead of the hostname (plain HTTP on
    the IP, for testing only).
 5. Let the deploy user restart only `lastkey.service` (a single sudoers rule).
@@ -169,11 +177,43 @@ secrets.
 |---|---|---|
 | `PULUMI_ACCESS_TOKEN` | Pulumi CLI | Local env, and CI if infra ever runs there |
 | `DIGITALOCEAN_TOKEN` | Pulumi DigitalOcean provider | Local env, or `pulumi config set --secret` |
-| `CLOUDFLARE_API_TOKEN` (optional) | Pulumi Cloudflare provider | As above; scope it to DNS edits for one zone |
 | Deploy SSH private key | GitHub Actions | GitHub repository secret |
 | `DATABASE_URL` (Neon connection string) | gamenode | `pulumi config set --secret databaseUrl`; local `.env` for development |
 | Google OAuth client ID and secret | gamenode (sign-in) | Pulumi config secrets |
 | Session signing key (random, 32+ bytes) | gamenode | Pulumi config secret |
+
+## DNS records (at INWX, by hand)
+
+Add these once the reserved IP exists (`pulumi stack output ip`). The IP
+survives replacing the Droplet, so they never need changing.
+
+| Name | Type | Value | Why |
+|---|---|---|---|
+| `lastkeygame.com` | A | reserved IP | The game |
+| `www.lastkeygame.com` | A | reserved IP | Redirects to the bare domain |
+| `lastkeygame.com` | CAA | `0 issue "letsencrypt.org"` | Only Let's Encrypt (Caddy's default) may issue certificates for the domain |
+| `lastkeygame.com` | TXT | `v=spf1 -all` | The domain sends no email; receivers can reject mail forged from it |
+| `_dmarc.lastkeygame.com` | TXT | `v=DMARC1; p=reject` | Same, for receivers that check DMARC |
+
+No AAAA record: DigitalOcean reserved IPs are IPv4 only. If email is ever
+sent from the domain, replace the SPF and DMARC records first.
+
+## Google sign-in setup
+
+In Google Cloud Console, in a project for LastKey:
+
+1. **OAuth consent screen:** external; app name "LastKey"; home page
+   `https://lastkeygame.com`; authorized domain `lastkeygame.com`; privacy
+   policy `https://lastkeygame.com/privacy` (the page is step 7 of the
+   accounts build order); scopes: only `openid`. With only `openid`, Google
+   doesn't require app verification, but the app must be **published** (not
+   left in "Testing") for anyone outside the test-user list to sign in.
+2. **OAuth client:** type "Web application", authorized redirect URI
+   `https://lastkeygame.com/auth/google/callback`. Add
+   `http://localhost:8080/auth/google/callback` too for local testing.
+   No JavaScript origins are needed: the whole flow runs on the server.
+3. Store the client ID and secret as Pulumi config secrets
+   (`googleClientId`, `googleClientSecret`).
 
 ## Cost
 
@@ -189,12 +229,13 @@ secrets.
 
 ## Build order
 
-1. Register the domain (or skip and test on the IP over HTTP).
+1. **Done.** Register the domain: `lastkeygame.com`.
 2. `infra/`: Pulumi Go program with the resources above; `pulumi up` on a
    test stack, check the server comes up, `pulumi destroy`.
 3. Cloud-init: Caddy, user, systemd unit. Check `curl https://<domain>/healthz`.
 4. GitHub Actions deploy workflow; check a push to `main` updates the site.
-5. Point DNS at the reserved IP (Pulumi or by hand) and confirm HTTPS works.
+5. Add the DNS records above at INWX and confirm HTTPS works on both names,
+   and that `https://lastkeygame.com/metrics` answers 404.
 6. Write a short runbook: deploy, roll back, read logs (`journalctl -u lastkey`),
    open pprof through an SSH tunnel.
 

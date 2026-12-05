@@ -134,7 +134,7 @@ func main() {
 // openAccounts sets up Google sign-in from the environment, or returns nil
 // (and logs why) to run with guests only:
 //
-//	PUBLIC_URL            where players reach the game, e.g. https://lastkey.cbelcianu.com
+//	PUBLIC_URL            where players reach the game, e.g. https://lastkeygame.com
 //	GOOGLE_CLIENT_ID      the Google OAuth client
 //	GOOGLE_CLIENT_SECRET
 //	SESSION_KEY           32+ random bytes, e.g. from: openssl rand -base64 48

@@ -37,7 +37,7 @@ func (u User) SignedIn() bool { return u.ID != 0 }
 // Config sets up sign-in.
 type Config struct {
 	// PublicURL is where players reach the game, such as
-	// https://lastkey.cbelcianu.com. Google redirects back to
+	// https://lastkeygame.com. Google redirects back to
 	// PublicURL/auth/google/callback, which must be registered with the
 	// OAuth client. Cookies are marked Secure when it is https.
 	PublicURL string

@@ -227,7 +227,7 @@ func (a *Accounts) setCookie(w http.ResponseWriter, name, value, path string, tt
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: value, Path: path, MaxAge: int(ttl.Seconds()),
 		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteLaxMode,
-		// No Domain: host-only, so other sites on the parent domain never see it.
+		// No Domain: host-only, so subdomains never see it.
 	})
 }
 

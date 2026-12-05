@@ -224,8 +224,8 @@ script is loaded on our pages, which keeps the client small and fast.
 ### Sessions
 
 - An opaque random token (32 bytes) in a cookie: `HttpOnly`, `Secure`,
-  `SameSite=Lax`, host-only (no `Domain` attribute, so the personal site on
-  the parent domain can't read it), 30-day expiry, renewed on use.
+  `SameSite=Lax`, host-only (no `Domain` attribute, so no subdomain ever
+  receives it), 30-day expiry, renewed on use.
 - The database stores only a SHA-256 hash of the token, so a database leak
   doesn't leak sessions. Logging out or deleting the account deletes it.
 - Validated sessions are cached in memory for 5 minutes, so a busy server
@@ -482,5 +482,6 @@ Each step is shippable on its own.
 - [ ] **Username rules:** is a profanity filter needed before launch?
 - [ ] **Leaderboard minimum:** non-provisional only; also require activity in
       the last 30 days?
-- [ ] **Google sign-in setup:** needs the final hostname for the redirect URI
-      (see the hosting handoff).
+- [ ] **Google sign-in setup:** create the OAuth client for
+      `https://lastkeygame.com/auth/google/callback`; steps in the hosting
+      handoff.
