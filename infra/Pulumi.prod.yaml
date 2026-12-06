@@ -1,0 +1,7 @@
+config:
+  digitalocean:token:
+    secure: AAABAB9MmnHBewFmq6twCCV6OkS6uh1bah4y8LTKTvGX41gFG7QL8XviKNlhkRZbeEfko9nx6RF4foDqIrkFhz4weWWeZa5r+Bg8PM00NYGMzX1XP9PzVGiSi4twMYCLlPmuj5rOxg==
+  lastkey:domain: lastkeygame.com
+  lastkey:adminSshPublicKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVHbCBlTyvY467T4H5Am+aZDoQhFzb4dhcqxDsIuVPB catalin.belcianu@gmail.com
+  lastkey:databaseUrl:
+    secure: AAABAN6K3bVn9bl2avxd5jm/yLeJs7m0LR716YJEMCg52PchGr8UkXFqmVLyhFaUgZxAURGmVDkR0g8Fb8aPTppGKEsWtCJ2LzPpUnE0VNst2kEXTCtPWS8oGOAuLPO7BDw5CyXUpenR0zejfiwMmdJCBqhY2R5QGzcUcpGwR0LrRMOApHWsvCBY3FXUD5fBMXAKEi58J0UK2DrpO/psU++sVQ26J+kCWg0BNGXuA9suFeqTmxyQKw==
