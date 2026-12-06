@@ -1,7 +1,7 @@
 # Hosting and deployment: handoff
 
-Status: **running** at https://lastkeygame.com since December 2026, without
-Google sign-in yet. The Pulumi program is in `infra/` and the
+Status: **running** at https://lastkeygame.com since December 2026, with
+Google sign-in. The Pulumi program is in `infra/` and the
 deploy workflow in `.github/workflows/ci.yml`; [infra/README.md](../infra/README.md)
 is the runbook. This document records the hosting decisions and their
 reasons.
@@ -76,8 +76,8 @@ backups and upgrades, and the server would no longer be disposable); SQLite
       (Frankfurt), Postgres 18. It must stay in the EU: the privacy notice
       says so. Its direct (not pooled) connection string is kept by the
       operator and goes into Pulumi as a secret.
-- [ ] **Google OAuth client**: create it in Google Cloud Console (see
-      "Google sign-in setup" below).
+- [x] **Google OAuth client**: in its own Google Cloud project, "LastKey",
+      published, with no billing account (see "Google sign-in setup" below).
 - [x] **Privacy contact**: `privacy@lastkeygame.com`, shown on `/privacy`
       (`web/src/lib/site.ts`). It forwards to the operator's own mailbox
       through ImprovMX (free plan, receive only).
