@@ -1,6 +1,7 @@
 # Hosting and deployment: handoff
 
-Status: **built, not yet run.** The Pulumi program is in `infra/` and the
+Status: **running** at https://lastkeygame.com since December 2026, without
+Google sign-in yet. The Pulumi program is in `infra/` and the
 deploy workflow in `.github/workflows/ci.yml`; [infra/README.md](../infra/README.md)
 is the runbook. This document records the hosting decisions and their
 reasons.
@@ -262,9 +263,8 @@ In Google Cloud Console, in a project for LastKey:
 3. **Built.** Cloud-init: Caddy, users, systemd unit, deploy command.
 4. **Built.** GitHub Actions workflow: tests (server against Postgres 18,
    infra, web) on every push, then deploy of `main`.
-   Next: `pulumi up` and a first deploy (infra/README.md, "First time").
-5. Add the DNS records above at INWX and confirm HTTPS works on both names,
-   and that `https://lastkeygame.com/metrics` answers 404.
+   Running: the first deploy went out in December 2026.
+5. **Done.** DNS records added at INWX; the site is served over HTTPS.
 6. **Done.** Runbook: [infra/README.md](../infra/README.md).
 
 ## Open issues to handle before or soon after launch
