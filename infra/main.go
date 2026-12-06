@@ -5,6 +5,8 @@
 package main
 
 import (
+	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -52,13 +54,17 @@ func build(ctx *pulumi.Context) error {
 		cfg.GetSecret("databaseUrl"), cfg.GetSecret("googleClientId"), cfg.GetSecret("googleClientSecret"),
 		sessionKey.Result, hostKey.PrivateKeyOpenssh, hostKey.PublicKeyOpenssh, deployKey.PublicKeyOpenssh,
 	).ApplyT(func(v []any) (string, error) {
+		db, id, secret := strings.TrimSpace(v[0].(string)), strings.TrimSpace(v[1].(string)), strings.TrimSpace(v[2].(string))
+		if err := checkSettings(db, id, secret); err != nil {
+			return "", err
+		}
 		return Server{
 			Domain: domain,
 			Env: map[string]string{
 				"PUBLIC_URL":           "https://" + domain,
-				"DATABASE_URL":         v[0].(string),
-				"GOOGLE_CLIENT_ID":     v[1].(string),
-				"GOOGLE_CLIENT_SECRET": v[2].(string),
+				"DATABASE_URL":         db,
+				"GOOGLE_CLIENT_ID":     id,
+				"GOOGLE_CLIENT_SECRET": secret,
 				"SESSION_KEY":          v[3].(string),
 			},
 			HostKey:   KeyPair{Private: v[4].(string), Public: v[5].(string)},
@@ -136,6 +142,31 @@ func build(ctx *pulumi.Context) error {
 		return v[0].(string) + " " + strings.TrimSpace(v[1].(string))
 	}))
 	ctx.Export("deployKey", deployKey.PrivateKeyOpenssh) // secret
+	return nil
+}
+
+// checkSettings catches a value pasted into the wrong setting at preview,
+// before it replaces a working server. Errors never include the values:
+// they are secrets.
+func checkSettings(databaseURL, googleClientID, googleClientSecret string) error {
+	if databaseURL != "" {
+		u, err := url.Parse(databaseURL)
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			return errors.New("databaseUrl must be a postgres:// connection string")
+		}
+		if strings.Contains(u.Hostname(), "-pooler.") {
+			return errors.New("databaseUrl must be Neon's direct connection string, not the pooled one (its host has -pooler)")
+		}
+	}
+	if googleClientID != "" && !strings.HasSuffix(googleClientID, ".apps.googleusercontent.com") {
+		return errors.New("googleClientId must be the client ID, which ends in .apps.googleusercontent.com")
+	}
+	if (googleClientID == "") != (googleClientSecret == "") {
+		return errors.New("set both googleClientId and googleClientSecret, or neither")
+	}
+	if strings.Contains(googleClientSecret, "://") {
+		return errors.New("googleClientSecret must be the client secret, not a URL")
+	}
 	return nil
 }
 

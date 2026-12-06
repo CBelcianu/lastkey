@@ -99,3 +99,48 @@ func TestProgram(t *testing.T) {
 		t.Errorf("reserved IP assignment %v", assign)
 	}
 }
+
+func TestSettingsPastedIntoTheWrongPlace(t *testing.T) {
+	const id, secret = "1234-abc.apps.googleusercontent.com", "GOCSPX-abc"
+	ok := []struct{ db, id, secret string }{
+		{"", "", ""},
+		{"postgres://u:p@ep-x.eu-central-1.aws.neon.tech/db?sslmode=require&channel_binding=require", id, secret},
+		{"postgresql://u:p@localhost/db", "", ""},
+	}
+	for _, c := range ok {
+		if err := checkSettings(c.db, c.id, c.secret); err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	bad := []struct{ db, id, secret string }{
+		{"https://console.neon.tech", "", ""},
+		{"postgres://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/db", "", ""},
+		{"", "https://www.googleapis.com/oauth2/v1/certs", secret}, // the field next to it in Google's JSON
+		{"", secret, id},
+		{"", id, ""},
+		{"", id, "https://oauth2.googleapis.com/token"},
+	}
+	for _, c := range bad {
+		err := checkSettings(c.db, c.id, c.secret)
+		if err == nil {
+			t.Errorf("%+v accepted", c)
+		} else if strings.Contains(err.Error(), "GOCSPX") || strings.Contains(err.Error(), "u:p@") {
+			t.Errorf("the error shows a secret: %v", err)
+		}
+	}
+}
+
+func TestPreviewStopsOnAWrongSetting(t *testing.T) {
+	err := pulumi.RunErr(build, pulumi.WithMocks("lastkey", "prod", &mocks{resources: map[string]resource.PropertyMap{}}),
+		func(info *pulumi.RunInfo) {
+			info.Config = map[string]string{
+				"lastkey:domain":             "lastkeygame.com",
+				"lastkey:adminSshPublicKey":  "ssh-ed25519 ADMIN",
+				"lastkey:googleClientId":     "https://www.googleapis.com/oauth2/v1/certs",
+				"lastkey:googleClientSecret": "GOCSPX-abc",
+			}
+		})
+	if err == nil || !strings.Contains(err.Error(), "googleClientId") {
+		t.Fatalf("got %v, want an error about googleClientId", err)
+	}
+}
