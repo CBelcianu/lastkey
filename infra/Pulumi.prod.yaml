@@ -4,8 +4,8 @@ config:
   lastkey:domain: lastkeygame.com
   lastkey:adminSshPublicKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVHbCBlTyvY467T4H5Am+aZDoQhFzb4dhcqxDsIuVPB catalin.belcianu@gmail.com
   lastkey:databaseUrl:
-    secure: AAABAN6K3bVn9bl2avxd5jm/yLeJs7m0LR716YJEMCg52PchGr8UkXFqmVLyhFaUgZxAURGmVDkR0g8Fb8aPTppGKEsWtCJ2LzPpUnE0VNst2kEXTCtPWS8oGOAuLPO7BDw5CyXUpenR0zejfiwMmdJCBqhY2R5QGzcUcpGwR0LrRMOApHWsvCBY3FXUD5fBMXAKEi58J0UK2DrpO/psU++sVQ26J+kCWg0BNGXuA9suFeqTmxyQKw==
+    secure: AAABAPfH/Uv11wGz1J8N6UVkkyBfBz5UY4xJEV9ucB5Q+S6iHeZFWpETJke1NE+Ri6uxaW7IG6M8KecaNm4fBNsY6JxYG/mVezX2d/aqap8Gl0RlpJl7FhvcRyeGaTzsjD/As0uPr38j80B/TOnf66s4xWRvAo+VuwLFtlTV99lrT2SuwG9FUT9xHpBZj7JFItHu8cf63DRZKkeOAMnGhZnU+jxKRkSMYDzmGMbmF6zs
   lastkey:googleClientId:
-    secure: AAABAPPcsUdCs6XDozY76/KLeDMSxjkKVV8M3wkYg4GydOZOIbSIdAkPPe7wi2CckwtDSKDWpKT8uujSyyZZUF+UXqW8L4qbQW8=
+    secure: AAABAIM6L4RLnKfgZHH39HehtZJY5JfPNBh7CI03mLPHz7AkCLedDZ78rX7VXM4xgWfXybkIQ1wsb/OiMnGKr8VbF9Xyd9S3SXGjNMKqgZa3gv8F1UdetYjjXNXt5QyvFMcrfn7J8Sk=
   lastkey:googleClientSecret:
-    secure: AAABAJZTPOOed+h6EW03A1EnzZybDiai7c2sYUY11xJgAXbJ4iySoQ07R2EjrGxJBjTIuRZ+Ebs6eBZ2gXF37Ue3bA==
+    secure: AAABAHjHHA6D3FV3w2K7TIkDXhyV9hC8yJmQZ3SodPZxWPmPLajl7/NW3fKc0NzEIj+t4K8cF9T6l9qLFvViYUSx2Q==
