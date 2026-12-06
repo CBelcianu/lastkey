@@ -77,7 +77,7 @@ backups and upgrades, and the server would no longer be disposable); SQLite
       says so. Its direct (not pooled) connection string is kept by the
       operator and goes into Pulumi as a secret.
 - [x] **Google OAuth client**: in its own Google Cloud project, "LastKey",
-      published (see "Google sign-in setup" below).
+      published, with no billing account linked (see "Google sign-in setup" below).
 - [x] **Privacy contact**: `privacy@lastkeygame.com`, shown on `/privacy`
       (`web/src/lib/site.ts`). It forwards to the operator's own mailbox
       through ImprovMX (free plan, receive only).
