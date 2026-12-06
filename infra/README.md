@@ -59,8 +59,8 @@ Then:
    pulumi stack output knownHosts | gh variable set DEPLOY_KNOWN_HOSTS
    pulumi stack output deployKey --show-secrets | gh secret set DEPLOY_SSH_KEY
    ```
-3. **First release:** wait a few minutes for the first boot to finish, then
-   `gh workflow run CI --ref main` (or push to `main`).
+3. **First release:** `gh workflow run CI --ref main` (or push to `main`).
+   A deploy that arrives during the first boot waits for it to finish.
 4. **Check:** `curl https://lastkeygame.com/healthz` answers `ok`, and
    `https://lastkeygame.com/metrics` answers 404.
 
@@ -75,8 +75,9 @@ Then:
 | Profiling | `ssh -L 6060:localhost:6060 root@<ip>`, then `go tool pprof http://localhost:6060/debug/pprof/profile` |
 | Change a setting or secret | `pulumi config set [--secret] <name>`, `pulumi up`, then `gh workflow run CI --ref main`. |
 
-**Changing settings replaces the server.** The secrets are part of its
-first-boot setup, so `pulumi up` builds a new Droplet, moves the reserved IP
+**Changing settings replaces the server.** The secrets and the files in
+[server/](server/) are part of its first-boot setup, so `pulumi up` after
+changing either builds a new Droplet, moves the reserved IP
 to it and deletes the old one. The new one has no release until the deploy
 workflow runs, so the game is down for a few minutes, and games in progress
 end. The host key, deploy key and session key don't change, so deploys keep

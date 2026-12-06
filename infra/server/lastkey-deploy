@@ -9,17 +9,32 @@
 #       Switches to the newest release other than the current one: after
 #       a deploy, the one it replaced.
 #
-# The last few releases are kept, so a rollback needs no upload.
+# The last few releases are kept, so a rollback needs no upload. A deploy
+# to a server still on its first boot waits for the boot to finish.
 set -euo pipefail
 
 root=${LASTKEY_ROOT:-/opt/lastkey}
 health=${LASTKEY_HEALTH_URL:-http://127.0.0.1:8080/healthz}
 tries=${LASTKEY_HEALTH_TRIES:-40} # half a second apart
+boot_finished=${LASTKEY_BOOT_FINISHED:-/var/lib/cloud/instance/boot-finished}
+boot_wait=${LASTKEY_BOOT_WAIT:-600} # seconds
 keep=5
 
 die() {
 	echo "lastkey-deploy: $*" >&2
 	exit 1
+}
+
+# cloud-init writes boot-finished after the server's setup has run.
+wait_for_setup() {
+	local waited=0
+	until [[ -e $boot_finished ]]; do
+		((waited < boot_wait)) || die "the server's first boot hasn't finished after ${boot_wait}s"
+		((waited == 0)) && echo "lastkey-deploy: waiting for the server's first boot to finish"
+		sleep 1
+		waited=$((waited + 1))
+	done
+	[[ -d $root/releases ]] || die "the server's setup failed; see /var/log/cloud-init-output.log"
 }
 
 current() { readlink "$root/current" 2>/dev/null | sed 's|^releases/||' || true; }
@@ -70,6 +85,7 @@ prune() {
 deploy() {
 	local rel=$1 tmp
 	[[ $rel =~ ^[0-9a-f]{7,40}$ ]] || die "not a commit: $rel"
+	wait_for_setup
 	tmp=$(mktemp -d "$root/releases/.incoming.XXXXXX")
 	trap 'rm -rf "$tmp"' EXIT
 	tar -xzf - -C "$tmp" --no-same-owner --no-same-permissions

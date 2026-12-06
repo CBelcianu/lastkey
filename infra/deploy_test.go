@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // deployTarget is a fake server for server/lastkey-deploy: a release
@@ -21,6 +22,7 @@ type deployTarget struct {
 	t        *testing.T
 	root     string
 	bin      string
+	booted   string // exists once the first boot has finished
 	health   string
 	restarts string
 }
@@ -28,6 +30,10 @@ type deployTarget struct {
 func newDeployTarget(t *testing.T) *deployTarget {
 	d := &deployTarget{t: t, root: t.TempDir(), bin: t.TempDir()}
 	if err := os.Mkdir(filepath.Join(d.root, "releases"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.booted = filepath.Join(d.bin, "boot-finished")
+	if err := os.WriteFile(d.booted, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	d.restarts = filepath.Join(d.bin, "restarts")
@@ -54,6 +60,8 @@ func (d *deployTarget) run(command string, stdin []byte) (string, error) {
 		"LASTKEY_ROOT="+d.root,
 		"LASTKEY_HEALTH_URL="+d.health,
 		"LASTKEY_HEALTH_TRIES=2",
+		"LASTKEY_BOOT_FINISHED="+d.booted,
+		"LASTKEY_BOOT_WAIT=3",
 	)
 	cmd.Stdin = bytes.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
@@ -180,5 +188,34 @@ func TestDeployRejectsBadRequests(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(d.root, "releases"))
 	if len(entries) != 0 || d.restartCount() != 0 {
 		t.Errorf("rejected requests left %d releases and %d restarts", len(entries), d.restartCount())
+	}
+}
+
+// A deploy right after the server was replaced waits for its first boot.
+func TestDeployWaitsForTheFirstBoot(t *testing.T) {
+	d := newDeployTarget(t)
+	os.Remove(d.booted)
+	time.AfterFunc(1500*time.Millisecond, func() { os.WriteFile(d.booted, nil, 0o644) })
+	out, err := d.deploy(commit(1), true)
+	if err != nil || d.current() != commit(1) {
+		t.Fatalf("deploy during the first boot: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "waiting for the server's first boot") {
+		t.Errorf("output: %s", out)
+	}
+}
+
+func TestDeployGivesUpOnAStuckFirstBoot(t *testing.T) {
+	d := newDeployTarget(t)
+	os.Remove(d.booted)
+	if out, err := d.deploy(commit(1), true); err == nil || !strings.Contains(out, "hasn't finished") {
+		t.Fatalf("deploy to a server that never finished booting: %v\n%s", err, out)
+	}
+
+	// Booted, but the setup failed before making the release directory.
+	d = newDeployTarget(t)
+	os.RemoveAll(filepath.Join(d.root, "releases"))
+	if out, err := d.deploy(commit(1), true); err == nil || !strings.Contains(out, "setup failed") {
+		t.Fatalf("deploy to a server whose setup failed: %v\n%s", err, out)
 	}
 }
