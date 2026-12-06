@@ -5,3 +5,7 @@ config:
   lastkey:adminSshPublicKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVHbCBlTyvY467T4H5Am+aZDoQhFzb4dhcqxDsIuVPB catalin.belcianu@gmail.com
   lastkey:databaseUrl:
     secure: AAABAN6K3bVn9bl2avxd5jm/yLeJs7m0LR716YJEMCg52PchGr8UkXFqmVLyhFaUgZxAURGmVDkR0g8Fb8aPTppGKEsWtCJ2LzPpUnE0VNst2kEXTCtPWS8oGOAuLPO7BDw5CyXUpenR0zejfiwMmdJCBqhY2R5QGzcUcpGwR0LrRMOApHWsvCBY3FXUD5fBMXAKEi58J0UK2DrpO/psU++sVQ26J+kCWg0BNGXuA9suFeqTmxyQKw==
+  lastkey:googleClientId:
+    secure: AAABAPPcsUdCs6XDozY76/KLeDMSxjkKVV8M3wkYg4GydOZOIbSIdAkPPe7wi2CckwtDSKDWpKT8uujSyyZZUF+UXqW8L4qbQW8=
+  lastkey:googleClientSecret:
+    secure: AAABAJZTPOOed+h6EW03A1EnzZybDiai7c2sYUY11xJgAXbJ4iySoQ07R2EjrGxJBjTIuRZ+Ebs6eBZ2gXF37Ue3bA==
