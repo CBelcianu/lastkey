@@ -26,17 +26,32 @@
 
 <section>
   <div class="status">
-    <span>Round {game.round}</span>
-    <span class="muted">{game.players.filter((p) => p.alive).length} left</span>
-    <span class="timer" class:soon={game.phase === 'countdown'}>
-      {#if game.phase === 'countdown'}Starts in {secondsLeft}{:else if game.phase === 'running'}{secondsLeft}s{:else}Round over{/if}
-    </span>
+    <div>
+      <span class="label">Round</span>
+      <span class="value">{game.round}</span>
+    </div>
+    <div class="timer">
+      {#if game.phase === 'countdown'}
+        <span class="label">Starts in</span>
+        <span class="value">{secondsLeft}</span>
+      {:else if game.phase === 'running'}
+        <span class="label">Time</span>
+        <span class="value">{secondsLeft}</span>
+      {:else}
+        <span class="label">Round over</span>
+        <span class="value">0</span>
+      {/if}
+    </div>
+    <div class="alive">
+      <span class="label">Alive</span>
+      <span class="value">{game.players.filter((p) => p.alive).length}<small>/{game.players.length}</small></span>
+    </div>
   </div>
 
   {#if game.disqualified}
-    <p class="banner">Disqualified: {game.disqualified}. Spectating until the game ends.</p>
+    <p class="px banner">Disqualified: {game.disqualified}. Spectating until the game ends.</p>
   {:else if spectating}
-    <p class="banner">You were eliminated. Spectating until the game ends.</p>
+    <p class="px banner">You were eliminated. Spectating until the game ends.</p>
   {/if}
 
   <TypingText text={game.text} input={game.input} dim={game.phase === 'countdown' || spectating} />
@@ -56,30 +71,55 @@
 <style>
   section {
     display: grid;
-    gap: 1.5rem;
+    gap: 2rem;
   }
   .status {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    align-items: end;
+    font-family: var(--font-display);
+    text-transform: uppercase;
+  }
+  .status > div {
     display: flex;
-    gap: 1.25rem;
-    align-items: baseline;
-    font-family: var(--font-mono);
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .label {
+    font-size: 0.625rem;
+    color: var(--muted);
+  }
+  .value {
+    font-size: clamp(1.25rem, 4vw, 1.75rem);
+  }
+  .value small {
+    font-size: 0.5em;
+    color: var(--muted);
   }
   .timer {
-    margin-left: auto;
+    align-items: center;
+  }
+  .timer .value {
+    font-size: clamp(1.75rem, 6vw, 2.5rem);
     color: var(--accent);
-    font-size: 1.4rem;
+  }
+  .alive {
+    align-items: flex-end;
   }
   .banner {
-    margin: 0;
+    --b: var(--bad);
+    margin: 4px;
     padding: 0.6rem 0.9rem;
-    border-radius: 8px;
-    background: var(--bad-bg);
+    background: var(--deep);
     color: var(--bad);
+    font-size: 1.5rem;
   }
   .round-end {
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem 1rem;
+    font-size: 1.5rem;
   }
   .cut {
     color: var(--bad);

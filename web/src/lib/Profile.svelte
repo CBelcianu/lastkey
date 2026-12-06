@@ -47,7 +47,7 @@
       {:else}
         <div class="ratings">
           {#each p.ratings as rt (rt.mode)}
-            <div class="card">
+            <div class="px card">
               <span class="muted">{modeName(modes, rt.mode)}</span>
               <span class="value">{rt.rating}{rt.provisional ? '?' : ''}</span>
               <span class="muted small">{rt.games} games · {rt.wins} wins</span>
@@ -90,15 +90,16 @@
     margin: 2rem auto 0;
   }
   h2 {
-    margin: 0 0 0.5rem;
-    font-family: var(--font-mono);
+    margin: 0 0 1rem;
+    text-transform: none; /* a username keeps its case */
+    overflow-wrap: anywhere;
   }
   h3 {
-    margin: 2rem 0 0.5rem;
+    margin: 2.5rem 0 0.75rem;
   }
   .quiet {
-    padding: 0.3rem 0.7rem;
-    font-size: 0.85rem;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.625rem;
   }
   .rename {
     max-width: 360px;
@@ -106,25 +107,24 @@
   .ratings {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: 1.25rem;
+    gap: 1.25rem;
+    margin-top: 1.5rem;
   }
   .card {
     display: grid;
-    gap: 0.1rem;
-    padding: 0.75rem 1rem;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    min-width: 180px;
+    gap: 0.4rem;
+    margin: 4px;
+    padding: 0.9rem 1.1rem;
+    background: var(--panel);
+    min-width: 200px;
   }
   .value {
-    font-family: var(--font-mono);
-    font-size: 1.8rem;
-    color: var(--accent);
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    color: var(--accent-text);
   }
   .small {
-    font-size: 0.85rem;
+    font-size: 1.2rem;
   }
   .games {
     list-style: none;
@@ -136,8 +136,7 @@
     grid-template-columns: 6rem 1fr auto 8rem;
     gap: 0.75rem;
     padding: 0.4rem 0;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.9rem;
+    border-bottom: 2px dashed var(--panel);
   }
   .delta {
     text-align: right;
@@ -149,8 +148,5 @@
     .when {
       display: none;
     }
-  }
-  .error {
-    color: var(--bad);
   }
 </style>

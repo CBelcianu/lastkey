@@ -20,7 +20,7 @@
 
 <ol>
   {#each rows as row, i (i)}
-    <li class:you={row.you} class:winner={i === 0}>
+    <li class:you={row.you} class:winner={i === 0} class:px={i === 0 || row.you}>
       <span class="place">#{i + 1}</span>
       <span class="name">
         {#if row.deleted}<span class="muted deleted">deleted player</span>
@@ -41,31 +41,35 @@
     padding: 0;
     margin: 0;
     display: grid;
-    gap: 0.3rem;
+    gap: 0.6rem;
+    text-align: left;
   }
   li {
     display: flex;
     align-items: baseline;
-    gap: 0.75rem;
-    padding: 0.4rem 0.75rem;
-    border-radius: 6px;
+    gap: 1rem;
+    padding: 0.6rem 1rem;
+    font-size: 1.6rem;
+  }
+  li.px {
+    margin: 4px;
   }
   li.winner {
-    background: var(--surface);
-    font-weight: 600;
+    --b: var(--accent);
+    background: var(--panel);
   }
-  li.winner .name,
-  li.winner a {
-    color: var(--accent);
-  }
-  li.you {
-    outline: 1px solid var(--you);
+  li.you:not(.winner) {
+    --b: var(--button);
   }
   .place {
-    width: 2.5rem;
+    width: 3.5rem;
     flex: none;
-    font-family: var(--font-mono);
+    font-family: var(--font-display);
+    font-size: 0.8rem;
     color: var(--muted);
+  }
+  .winner .place {
+    color: var(--accent-text);
   }
   .name {
     flex: 1;
@@ -73,17 +77,25 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
   }
   a {
     color: var(--text);
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
   }
   .deleted {
-    font-style: italic;
+    font-family: var(--font-body);
+    font-size: 1.4rem;
   }
   .tag {
-    font-size: 0.8rem;
-    font-weight: normal;
-    margin-left: 0.4rem;
+    font-family: var(--font-body);
+    font-size: 1.3rem;
+    margin-left: 0.5rem;
+    text-transform: uppercase;
   }
   .dq {
     color: var(--bad);

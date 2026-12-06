@@ -26,23 +26,27 @@
 <style>
   .account {
     display: flex;
-    align-items: baseline;
-    gap: 0.75rem;
-    font-size: 0.9rem;
+    align-items: center;
+    gap: 1rem;
   }
   .me {
-    font-family: var(--font-mono);
-    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 0.75rem;
+    color: var(--accent-text);
     text-decoration: none;
   }
   .button,
   button {
-    padding: 0.35rem 0.8rem;
+    padding: 0.6rem 0.9rem;
+    font-size: 0.625rem;
   }
   .quiet {
-    border-color: transparent;
     background: none;
+    box-shadow: none;
     color: var(--muted);
+  }
+  .quiet:hover {
+    color: var(--text);
   }
   .error {
     color: var(--bad);

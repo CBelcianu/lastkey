@@ -17,17 +17,22 @@
   )
 </script>
 
-<svelte:head><title>Leaderboard · LastKey</title></svelte:head>
+<svelte:head><title>High scores · LastKey</title></svelte:head>
 
 <section>
-  <h2>Leaderboard</h2>
+  <h2>High scores</h2>
   {#await board}
     <p class="muted">Loading…</p>
   {:then { all, id, r }}
     {#if all.length > 1}
       <nav class="modes">
         {#each all as m (m.id)}
-          <a href={paths.leaderboard(m.id)} class:current={m.id === id}>{m.name}</a>
+          <a
+            class="button"
+            href={paths.leaderboard(m.id)}
+            class:current={m.id === id}
+            aria-current={m.id === id ? 'page' : undefined}>{m.name}</a
+          >
         {/each}
       </nav>
     {/if}
@@ -42,16 +47,16 @@
     {:else}
       <table>
         <thead>
-          <tr><th class="num">#</th><th>Player</th><th class="num">Rating</th><th class="num">Games</th><th class="num">Wins</th></tr>
+          <tr><th>Rank</th><th>Name</th><th class="num">Rating</th><th class="num">Games</th><th class="num">Wins</th></tr>
         </thead>
         <tbody>
           {#each r.data.players as p (p.username)}
             <tr class:you={p.username === account.username}>
-              <td class="num muted">{p.rank}</td>
+              <td class="rank">{p.rank}</td>
               <td><a href={paths.profile(p.username)}>{p.username}</a></td>
               <td class="num rating">{p.rating}</td>
-              <td class="num">{p.games}</td>
-              <td class="num">{p.wins}</td>
+              <td class="num muted">{p.games}</td>
+              <td class="num muted">{p.wins}</td>
             </tr>
           {/each}
         </tbody>
@@ -63,24 +68,29 @@
 
 <style>
   section {
-    max-width: 640px;
-    margin: 2rem auto 0;
+    max-width: 760px;
+    margin: 1rem auto 0;
   }
   h2 {
-    margin: 0 0 1rem;
+    margin: 0 0 2rem;
+    text-align: center;
   }
   .modes {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 1rem;
-    margin-bottom: 1rem;
+    margin-bottom: 2rem;
   }
   .modes a {
+    font-size: 0.7rem;
+    background: var(--panel);
     color: var(--muted);
-    text-decoration: none;
   }
   .modes a.current {
+    --b: var(--accent);
+    background: var(--button);
     color: var(--text);
-    font-weight: 600;
   }
   table {
     width: 100%;
@@ -88,32 +98,61 @@
   }
   th {
     text-align: left;
+    font-family: var(--font-display);
     font-weight: normal;
+    font-size: 0.625rem;
+    text-transform: uppercase;
     color: var(--muted);
-    font-size: 0.85rem;
+    padding-bottom: 0.75rem;
   }
   th,
   td {
-    padding: 0.4rem 0.5rem;
-    border-bottom: 1px solid var(--border);
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+  td {
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+    font-size: 1.75rem;
+  }
+  tbody tr:nth-child(odd) td {
+    background: var(--panel);
+  }
+  tbody tr:first-child td {
+    color: var(--accent-text);
+  }
+  .rank,
+  td a {
+    font-family: var(--font-display);
+    font-size: 0.8rem;
   }
   .num {
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
-  .rating {
-    font-family: var(--font-mono);
-  }
   td a {
-    color: var(--text);
+    color: inherit;
+    text-decoration: none;
   }
-  tr.you td {
-    background: var(--surface);
+  td a:hover {
+    text-decoration: underline;
+  }
+  tbody tr.you td {
+    background: var(--button);
   }
   .note {
-    font-size: 0.85rem;
+    margin-top: 1.5rem;
+    text-align: center;
   }
-  .error {
-    color: var(--bad);
+  @media (max-width: 560px) {
+    th:nth-child(4),
+    td:nth-child(4) {
+      display: none;
+    }
+    th,
+    td {
+      padding-left: 0.5rem;
+      padding-right: 0.5rem;
+    }
   }
 </style>

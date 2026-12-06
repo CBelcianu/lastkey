@@ -2,21 +2,23 @@
   import { game } from './game.svelte'
 
   const total = $derived(Math.max(1, game.text.length))
+  const blocks = 24 // progress is shown in whole blocks, like an arcade meter
+  const filled = (progress: number) => Math.floor((blocks * progress) / total)
   const alive = $derived(game.players.filter((p) => p.alive).sort((a, b) => b.progress - a.progress))
   const out = $derived(game.players.filter((p) => !p.alive))
 </script>
 
-<ol>
+<ol style:--blocks={blocks}>
   {#each alive as p (p.id)}
-    <li class:you={p.id === game.you}>
+    <li class:you={p.id === game.you} class:px={p.id === game.you}>
       <span class="name">{p.name}</span>
-      <span class="track"><span class="fill" style:width="{(100 * p.progress) / total}%"></span></span>
-      <span class="wpm">{p.wpm}</span>
+      <span class="track" aria-hidden="true"><span class="fill" style:width="{(100 * filled(p.progress)) / blocks}%"></span></span>
+      <span class="wpm">{p.wpm} wpm</span>
     </li>
   {/each}
 </ol>
 {#if out.length}
-  <p class="muted out">Eliminated: {out.map((p) => p.name).join(', ')}</p>
+  <p class="muted out">Eliminated <span class="cut">{out.map((p) => p.name).join(' · ')}</span></p>
 {/if}
 
 <style>
@@ -25,47 +27,57 @@
     padding: 0;
     margin: 0;
     display: grid;
-    gap: 0.35rem;
+    gap: 0.9rem;
   }
   li {
     display: grid;
-    grid-template-columns: minmax(0, 8rem) 1fr 3rem;
-    gap: 0.75rem;
+    grid-template-columns: minmax(0, 9rem) 1fr 5.5rem;
+    gap: 1.25rem;
     align-items: center;
-    font-size: 0.9rem;
+    margin: 0 4px; /* every row leaves room for the pixel border */
+    padding: 0.6rem 1rem;
+  }
+  li.you {
+    --b: var(--accent);
+    background: var(--panel);
   }
   .name {
+    font-family: var(--font-display);
+    font-size: 0.75rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* Blocks with 3px gaps: the mask cuts both the track and the fill. */
   .track {
-    height: 8px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    overflow: hidden;
+    height: 18px;
+    background: var(--track);
+    --cell: calc(100% / var(--blocks));
+    mask: repeating-linear-gradient(90deg, #000 0 calc(var(--cell) - 3px), transparent 0 var(--cell));
   }
   .fill {
     display: block;
     height: 100%;
-    background: var(--muted);
-    transition: width 100ms linear; /* smooths the 10 Hz server updates */
+    background: var(--rival);
   }
   .you .fill {
-    background: var(--you);
-  }
-  .you .name {
-    color: var(--you);
-    font-weight: 600;
+    background: var(--accent);
   }
   .wpm {
     text-align: right;
-    font-family: var(--font-mono);
+    font-size: 1.75rem;
     color: var(--muted);
+    text-transform: uppercase;
+  }
+  .you .wpm {
+    color: var(--text);
   }
   .out {
-    font-size: 0.85rem;
-    margin: 0.75rem 0 0;
+    font-size: 1.5rem;
+    margin: 1rem 0 0;
+    text-transform: uppercase;
+  }
+  .cut {
+    color: var(--bad);
   }
 </style>

@@ -22,6 +22,7 @@
   own element: an extra inline-block between letters gives the browser a place
   to wrap, which split words across lines.
 -->
+<div class="px panel">
 <div class="box" class:dim bind:this={box} aria-label="Text to type">
   {#each chars as ch, i}<span
       class={i < input.length ? (input[i] === ch ? 'ok' : 'bad') : 'todo'}
@@ -29,14 +30,22 @@
       class:end={i === chars.length - 1 && input.length >= chars.length}>{ch}</span
     >{/each}
 </div>
+</div>
 
 <style>
+  /* The panel pads; the box inside scrolls by whole lines, so it has no padding. */
+  .panel {
+    --b: var(--button);
+    margin: 4px;
+    padding: 1.25rem 1.5rem;
+    background: var(--deep);
+  }
   .box {
     position: relative;
-    font-family: var(--font-mono);
-    font-size: clamp(1.1rem, 2.6vw, 1.55rem);
-    line-height: 1.6;
-    height: calc(1.6em * 3);
+    font-family: var(--font-body);
+    font-size: clamp(1.6rem, 4vw, 2.5rem);
+    line-height: 1.35;
+    height: calc(1.35em * 3);
     overflow: hidden;
     white-space: pre-wrap;
     word-break: keep-all;
@@ -50,36 +59,37 @@
     position: relative;
   }
   .todo {
-    color: var(--muted);
+    color: var(--todo);
   }
   .ok {
-    color: var(--good);
+    color: var(--text);
   }
   .bad {
-    color: var(--bad);
-    background: var(--bad-bg);
-    border-radius: 2px;
+    color: var(--deep);
+    background: var(--bad);
   }
-  /* Caret: before the current character, or after the last one when done. */
-  .cur::before,
+  /* The current character is a light block with a blinking bar under it.
+     Only the bar blinks, so the letter itself is always readable. */
+  .cur {
+    color: var(--deep);
+    background: var(--text);
+    box-shadow: inset 0 -0.12em var(--accent);
+    animation: underline 1s steps(1) infinite;
+  }
+  @keyframes underline {
+    50% {
+      box-shadow: inset 0 -0.12em var(--text);
+    }
+  }
+  /* When the text is done: a bar after the last character. */
   .end::after {
     content: '';
     position: absolute;
     top: 0.1em;
     bottom: 0.1em;
-    width: 2px;
+    right: -0.15em;
+    width: 0.1em;
     background: var(--accent);
-    animation: blink 1s step-end infinite;
-  }
-  .cur::before {
-    left: -1px;
-  }
-  .end::after {
-    right: -1px;
-  }
-  @keyframes blink {
-    50% {
-      opacity: 0;
-    }
+    animation: blink 1s steps(1) infinite;
   }
 </style>

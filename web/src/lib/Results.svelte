@@ -55,12 +55,12 @@
 
 <section>
   {#if game.disqualified}
-    <h2>You were disqualified.</h2>
+    <h2>Disqualified</h2>
     <p class="muted sub">Reason: {game.disqualified}.</p>
   {:else if myPlace === 1}
-    <h2>You won.</h2>
+    <h2>You won</h2>
   {:else}
-    <h2>You placed #{myPlace} of {game.placements.length}.</h2>
+    <h2>#{myPlace} of {game.placements.length}</h2>
   {/if}
 
   <p class="muted sub rating">
@@ -88,27 +88,30 @@
 
 <style>
   section {
-    max-width: 460px;
-    margin: 2rem auto 0;
+    max-width: 640px;
+    margin: 1rem auto 0;
+    text-align: center;
   }
   h2 {
     margin: 0;
+    font-size: clamp(1.75rem, 7vw, 3rem);
   }
   .sub {
-    margin: 0.2rem 0 0;
+    margin: 0.75rem 0 0;
   }
   .rating {
-    min-height: 1.5em; /* no jump when the rating arrives */
-    margin-bottom: 1rem;
+    min-height: 1.2em; /* no jump when the rating arrives */
+    margin-bottom: 2rem;
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 0.6rem;
-    margin-top: 1.5rem;
+    gap: 1.25rem;
+    margin-top: 2rem;
   }
   .details {
-    margin-left: auto;
-    font-size: 0.9rem;
+    flex-basis: 100%;
   }
 </style>

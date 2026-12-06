@@ -98,7 +98,7 @@
   }
   p,
   li {
-    line-height: 1.6;
+    line-height: 1.3;
   }
   ul {
     padding-left: 1.2rem;
@@ -107,7 +107,6 @@
     margin-top: 0.35rem;
   }
   code {
-    font-family: var(--font-mono);
-    font-size: 0.9em;
+    font-size: 0.6em;
   }
 </style>

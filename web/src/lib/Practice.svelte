@@ -156,7 +156,7 @@
 <style>
   section {
     display: grid;
-    gap: 1.5rem;
+    gap: 2rem;
   }
   .bar {
     display: flex;
@@ -166,72 +166,82 @@
   }
   .durations {
     display: flex;
-    gap: 0.35rem;
+    gap: 0.75rem;
   }
   .durations button {
-    padding: 0.3rem 0.8rem;
-    font-family: var(--font-mono);
+    padding: 0.6rem 0.9rem;
+    font-size: 0.625rem;
+    background: var(--panel);
     color: var(--muted);
   }
   .durations button.active {
-    color: var(--accent);
-    border-color: var(--accent);
+    --b: var(--accent);
+    background: var(--button);
+    color: var(--text);
   }
   .live {
     margin-left: auto;
-    font-family: var(--font-mono);
+    font-size: 1.5rem;
+    text-transform: uppercase;
   }
   .live b {
+    font-family: var(--font-display);
+    font-weight: normal;
     color: var(--accent);
-    font-size: 1.4rem;
-    margin-right: 0.5rem;
+    font-size: 1.75rem;
+    margin-right: 0.75rem;
   }
   .results {
     display: flex;
     flex-wrap: wrap;
     gap: 2rem 3rem;
     align-items: flex-end;
-    min-height: calc(1.6em * 3);
+    min-height: 10rem;
   }
   .big {
     display: grid;
+    gap: 0.5rem;
   }
-  .label {
-    font-family: var(--font-mono);
+  .label,
+  dt {
+    font-family: var(--font-display);
+    font-size: 0.625rem;
+    text-transform: uppercase;
   }
   .value {
-    font-family: var(--font-mono);
+    font-family: var(--font-display);
     font-size: 4rem;
     line-height: 1;
     color: var(--accent);
+    text-shadow: 4px 4px 0 var(--button);
   }
   .pb {
-    color: var(--accent);
-    font-weight: 600;
+    color: var(--up);
+    text-transform: uppercase;
   }
   dl {
     display: flex;
     flex-wrap: wrap;
-    gap: 1rem 2rem;
+    gap: 1rem 2.5rem;
     margin: 0;
   }
-  dt {
-    font-family: var(--font-mono);
-    font-size: 0.85rem;
+  dl div {
+    display: grid;
+    gap: 0.5rem;
   }
   dd {
     margin: 0;
-    font-family: var(--font-mono);
-    font-size: 1.6rem;
+    font-size: 2.25rem;
+    line-height: 1;
   }
   .actions {
     display: flex;
-    gap: 0.6rem;
+    gap: 1rem;
     align-items: center;
     flex-wrap: wrap;
   }
   .hint {
-    font-size: 0.85rem;
     margin-left: auto;
+    text-transform: uppercase;
   }
 </style>

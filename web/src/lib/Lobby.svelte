@@ -13,7 +13,7 @@
 
   <ul>
     {#each game.players as p (p.id)}
-      <li class:you={p.id === game.you}>
+      <li class="px" class:you={p.id === game.you}>
         {p.name}
         {#if !p.signedIn}<span class="muted">· guest</span>{/if}
         {#if p.rating}<span class="rating">{p.rating}{p.provisional ? '?' : ''}</span>{/if}
@@ -35,29 +35,27 @@
 
 <style>
   section {
-    max-width: 520px;
-    margin: 2rem auto 0;
+    max-width: 640px;
+    margin: 1rem auto 0;
   }
   h2 {
-    margin: 0 0 0.3rem;
+    margin: 0 0 0.75rem;
   }
   code {
-    font-family: var(--font-mono);
-    color: var(--accent);
-    letter-spacing: 0.08em;
+    color: var(--text);
+    letter-spacing: 0.1em;
   }
   ul {
     list-style: none;
     padding: 0;
-    margin: 1.2rem 0 0.4rem;
+    margin: 1.75rem 0 1rem;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: 0.5rem;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 1.25rem;
   }
   li {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    margin: 4px;
+    background: var(--panel);
     padding: 0.5rem 0.75rem;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -66,19 +64,16 @@
   .rating {
     float: right;
     margin-left: 0.4rem;
-    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    color: var(--accent);
+    color: var(--accent-text);
   }
   li.you {
-    border-color: var(--you);
+    --b: var(--accent);
   }
   .actions {
     display: flex;
-    gap: 0.6rem;
-    margin-top: 1rem;
-  }
-  .error {
-    color: var(--bad);
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1.5rem;
   }
 </style>

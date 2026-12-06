@@ -11,12 +11,17 @@
   import Profile from './lib/Profile.svelte'
   import GamePage from './lib/GamePage.svelte'
   import Privacy from './lib/Privacy.svelte'
+  import Logo from './lib/Logo.svelte'
   import { account } from './lib/account.svelte'
   import { paths, router } from './lib/router.svelte'
 
   // A new player can put off choosing a username and play as a guest.
   let signupPutOff = $state(false)
   const choosingUsername = $derived(account.status === 'pending' && !signupPutOff)
+  // The menu shows the big logo, so the header leaves out the small one.
+  const onMenu = $derived(
+    router.route.page === 'play' && !choosingUsername && (game.phase === 'menu' || game.phase === 'joining'),
+  )
 
   function chooseUsername() {
     signupPutOff = false
@@ -31,13 +36,13 @@
 
 <header>
   <nav>
-    <a class="logo" href="/">last<b>key</b></a>
+    {#if !onMenu}<a class="logo" href="/" aria-label="LastKey home"><Logo /></a>{/if}
     {#if !game.inMatch}
-      <a href={paths.leaderboard()} aria-current={router.route.page === 'leaderboard' ? 'page' : undefined}>Leaderboard</a>
+      <a href={paths.leaderboard()} aria-current={router.route.page === 'leaderboard' ? 'page' : undefined}>High scores</a>
     {/if}
   </nav>
   {#if game.inMatch}
-    {#if game.rtt !== null}<span class="muted ping">{game.rtt} ms</span>{/if}
+    {#if game.rtt !== null}<span class="muted ping">Ping {game.rtt} ms</span>{/if}
   {:else}
     <AccountMenu onchoose={choosingUsername && router.route.page === 'play' ? undefined : chooseUsername} />
   {/if}
@@ -81,16 +86,22 @@
 <style>
   header {
     display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
     justify-content: space-between;
-    align-items: baseline;
-    max-width: 960px;
+    align-items: center;
+    max-width: 1040px;
+    min-height: 5rem;
     margin: 0 auto;
-    padding: 1.25rem 16px;
+    padding: 1.5rem 16px 0;
   }
   nav {
     display: flex;
-    align-items: baseline;
-    gap: 1.5rem;
+    align-items: center;
+    gap: 1.75rem;
+    font-family: var(--font-display);
+    font-size: 0.75rem;
+    text-transform: uppercase;
   }
   nav a {
     color: var(--muted);
@@ -100,33 +111,25 @@
   nav a[aria-current] {
     color: var(--text);
   }
-  .logo {
-    font-family: var(--font-mono);
-    font-size: 1.4rem;
-  }
-  .logo b {
-    color: var(--accent);
-  }
   .ping {
-    font-family: var(--font-mono);
-    font-size: 0.85rem;
+    text-transform: uppercase;
   }
   .notfound {
     max-width: 460px;
     margin: 2rem auto 0;
   }
   footer {
-    max-width: 960px;
+    max-width: 1040px;
     margin: 0 auto;
     padding: 1rem 16px 2rem;
-    font-size: 0.85rem;
+    text-transform: uppercase;
   }
   footer a {
     color: var(--muted);
   }
   main {
-    max-width: 960px;
+    max-width: 1040px;
     margin: 0 auto;
-    padding: 1rem 16px 3rem;
+    padding: 2rem 16px 3rem;
   }
 </style>

@@ -42,17 +42,16 @@
 
 <style>
   input {
-    width: 100%;
-    font-family: var(--font-mono);
+    width: calc(100% - 8px);
   }
   .hint {
-    font-size: 0.85rem;
-    margin: 0.4rem 0 0;
+    margin: 0.9rem 0 0;
   }
   .actions {
     display: flex;
-    gap: 0.6rem;
-    margin-top: 1rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1.25rem;
   }
   .error {
     color: var(--bad);

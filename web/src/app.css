@@ -1,37 +1,23 @@
+/* The 80s arcade look: pixel fonts, a deep-space palette and chunky
+   pixel borders. One dark theme; the look is the game's identity. */
 :root {
-  --bg: #16181d;
-  --surface: #1f2228;
-  --border: #2e323a;
-  --text: #d6d9e0;
-  --muted: #7b818e;
-  --accent: #e2b714;
-  --accent-text: #16181d;
-  --good: #d6d9e0;
-  --bad: #ef5d6c;
-  --up: #5cc47a;
-  --bad-bg: rgba(239, 93, 108, 0.18);
-  --you: #e2b714;
-  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --bg: #0e273c;
+  --panel: #13314a; /* raised rows and cards */
+  --deep: #07182a; /* wells: inputs, the text to type, shadows */
+  --button: #4a306d;
+  --edge: #2e1f47; /* a quiet pixel border */
+  --accent: #a167a5; /* borders, fills and large text (3.6:1 on --bg) */
+  --accent-text: #d9b8dc; /* small accented text and links */
+  --text: #e8d7f1;
+  --muted: #b9a5c9;
+  --todo: #8d9db5; /* text still to type */
+  --bad: #ff5c8a;
+  --up: #7ce0b5;
+  --track: #1e3a55; /* an empty progress block */
+  --rival: #6e4e99; /* other players' progress */
+  --font-display: 'Press Start 2P', ui-monospace, monospace;
+  --font-body: 'VT323', ui-monospace, monospace;
   color-scheme: dark;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f4f2ec;
-    --surface: #ffffff;
-    --border: #dedad0;
-    --text: #2b2d33;
-    --muted: #8a8679;
-    --accent: #b88a00;
-    --accent-text: #ffffff;
-    --good: #2b2d33;
-    --bad: #c8283b;
-    --up: #2a8445;
-    --bad-bg: rgba(200, 40, 59, 0.12);
-    --you: #b88a00;
-    color-scheme: light;
-  }
 }
 
 * {
@@ -42,17 +28,65 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-ui);
-  line-height: 1.5;
+  font-family: var(--font-body);
+  font-size: 1.375rem; /* VT323 runs small */
+  line-height: 1.2;
+}
+
+/* CRT scanlines over everything; purely decorative. */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: normal;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+h2 {
+  font-size: clamp(1.1rem, 4vw, 1.75rem);
+  color: var(--accent);
+  text-shadow: 3px 3px 0 var(--button);
+}
+h3 {
+  font-size: 0.75rem;
+  color: var(--text);
+}
+
+/* A pixel border: four hard edges and a drop shadow, no rounded corners.
+   Set --b for the border colour. */
+.px,
+button,
+a.button,
+input {
+  --b: var(--edge);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 -4px 0 0 var(--b),
+    0 4px 0 0 var(--b),
+    -4px 0 0 0 var(--b),
+    4px 0 0 0 var(--b),
+    0 8px 0 0 var(--deep);
 }
 
 button,
 a.button {
-  font: inherit;
-  padding: 0.6rem 1.1rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-transform: uppercase;
+  padding: 0.9rem 1.2rem;
+  margin: 4px; /* room for the border, which is drawn outside the box */
+  background: var(--button);
   color: var(--text);
   cursor: pointer;
 }
@@ -60,40 +94,78 @@ a.button {
   display: inline-block;
   text-decoration: none;
 }
-button:hover,
+button:hover:not(:disabled),
 a.button:hover {
-  border-color: var(--muted);
+  --b: var(--text);
 }
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  --b: var(--accent);
+}
+/* A blinking arrow in front of the main action. */
+button.primary::before {
+  content: '> ';
   color: var(--accent-text);
-  font-weight: 600;
+  animation: blink 1s steps(1) infinite;
 }
 button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+button:disabled::before {
+  animation: none;
+}
 
 input {
-  font: inherit;
-  padding: 0.6rem 0.8rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  padding: 0.9rem 1rem;
+  margin: 4px;
+  background: var(--deep);
   color: var(--text);
   min-width: 0;
 }
-a {
-  color: var(--accent);
+input::placeholder {
+  color: var(--todo);
+  opacity: 1;
 }
+
+a {
+  color: var(--accent-text);
+}
+a:hover {
+  color: #fff;
+}
+
 input:focus,
 a:focus-visible,
 button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--text);
+  outline-offset: 6px; /* outside the pixel border */
+}
+
+code {
+  font-family: var(--font-display);
+  font-size: 0.8em;
 }
 
 .muted {
   color: var(--muted);
+}
+.error {
+  color: var(--bad);
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

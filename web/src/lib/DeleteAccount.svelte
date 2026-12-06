@@ -44,7 +44,7 @@
   section {
     margin-top: 2.5rem;
     padding-top: 1rem;
-    border-top: 1px solid var(--border);
+    border-top: 2px dashed var(--panel);
   }
   h3 {
     margin: 0 0 0.3rem;
@@ -56,19 +56,24 @@
   }
   .actions {
     display: flex;
-    gap: 0.6rem;
-    margin-top: 1rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1.25rem;
   }
   .quiet {
-    padding: 0.3rem 0.7rem;
-    font-size: 0.85rem;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.625rem;
+    background: none;
+    box-shadow: none;
     color: var(--muted);
   }
+  .quiet:hover {
+    color: var(--text);
+  }
   .danger {
+    --b: var(--bad);
     background: var(--bad);
-    border-color: var(--bad);
-    color: #fff;
-    font-weight: 600;
+    color: var(--deep);
   }
   .error {
     color: var(--bad);
