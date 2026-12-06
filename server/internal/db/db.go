@@ -37,8 +37,9 @@ const (
 
 // Open connects to the database at url (a postgres:// URL or a key=value
 // connection string) and applies any pending migrations. Use a direct
-// connection string, not a transaction-pooling one: migrations hold an
-// advisory lock, which a transaction pooler can't keep.
+// connection string rather than a transaction pooler's: the pool is small
+// already, and pgx caches prepared statements per connection, which works
+// through a transaction pooler only if it tracks them.
 //
 // Open fails if the database can't be reached before ctx is done; callers
 // decide whether to run without it.
