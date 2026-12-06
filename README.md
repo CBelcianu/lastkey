@@ -171,7 +171,7 @@ games, such as sudden jumps against a player's rating history, plus review.
 
 ## Hosting
 
-One DigitalOcean server in Frankfurt, managed with Pulumi (Go) in
+One DigitalOcean server in Amsterdam, managed with Pulumi (Go) in
 [infra/](infra/README.md), with Caddy for HTTPS. GitHub Actions tests every
 push and deploys `main`. Accounts and ratings are in Neon's free Postgres
 tier; sign-in is with Google. Decisions and reasons:

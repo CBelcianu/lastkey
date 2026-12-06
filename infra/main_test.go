@@ -62,7 +62,7 @@ func TestProgram(t *testing.T) {
 	}
 
 	droplet := m.resources["digitalocean:index/droplet:Droplet"]
-	if droplet["region"].StringValue() != "fra1" || droplet["size"].StringValue() != "s-1vcpu-1gb" {
+	if droplet["region"].StringValue() != "ams3" || droplet["size"].StringValue() != "s-1vcpu-1gb" {
 		t.Errorf("droplet in %v, size %v", droplet["region"], droplet["size"])
 	}
 	ud := droplet["userData"]

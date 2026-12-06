@@ -12,7 +12,7 @@ reasons.
 | Cloud provider | **DigitalOcean** | Official Pulumi provider that manages Droplets, firewalls and IPs fully. Billed per second (since January 2026), so servers can be created and destroyed freely while testing. |
 | Infrastructure as code | **Pulumi, written in Go**, from day one | The server can be rebuilt with one command, and its setup is reviewed like code. Same language as the game server. |
 | Pulumi state | **Pulumi Cloud** (free individual tier) | Simplest; no storage bucket to manage. |
-| Region | **Europe.** Default `fra1` (Frankfurt); `ams3` (Amsterdam) or `lon1` (London) also fine | Most players are expected in Europe; latency affects every keystroke. |
+| Region | **Europe: `ams3` (Amsterdam).** `fra1` (Frankfurt) offered no Droplet sizes to our new account in December 2026 | Most players are expected in Europe; latency affects every keystroke. |
 | Domain | **`lastkeygame.com`**, registered at INWX (December 2026, 1-year period). The game is served on the bare domain; `www.lastkeygame.com` redirects to it. | Its own name, so sign-in, links and cookies never depend on another site. |
 | DNS | **Stays at INWX**; two records added by hand (below) | The reserved IP never changes, so the records are set once. No Cloudflare account or API token to manage. |
 | Database | **Neon free tier** (serverless Postgres), using **plain Postgres only** | Accounts and ratings need durable storage. Free: 1 GB storage and 100 compute-hours per month per project. Keeping the game server free of data means it stays disposable. Plain Postgres keeps the move to a paid database a dump, restore and connection-string change. |
@@ -40,8 +40,8 @@ backups and upgrades, and the server would no longer be disposable); SQLite
 - **Hard limits, no overage billing.** Writes that would take a project past
   1 GB fail until space is freed or the plan is upgraded. Watch the size.
 - **It runs outside DigitalOcean,** over the public internet with TLS. The
-  project is in AWS Europe Central 1 (Frankfurt), next to the Droplet's
-  `fra1`, and runs Postgres 18. Test against the same major version.
+  project is in AWS Europe Central 1 (Frankfurt), a few milliseconds from
+  the Droplet in `ams3`, and runs Postgres 18. Test against the same major version.
 - **Upgrading.** Neon's paid plan keeps the same connection string. Moving to
   DigitalOcean Managed Postgres instead is `pg_dump`, restore, and a new
   connection string. Move when the free limits or the wake-up delay start to
@@ -60,7 +60,9 @@ backups and upgrades, and the server would no longer be disposable); SQLite
 
 - [x] **Domain:** `lastkeygame.com` at INWX. Turn on auto-renew there (it
       was registered for one year) and check that WHOIS privacy is on.
-- [x] **Region**: `fra1`, next to the Neon database.
+- [x] **Region**: `ams3` (Amsterdam), in the EU and close to the Neon
+      database in Frankfurt. `fra1` offered no Droplet sizes to our new
+      account.
 - [x] **Droplet size**: `s-1vcpu-1gb`, the smallest bundled plan with 1 GB
       RAM (capped monthly price). Changeable in the stack config.
 - [x] **Who may SSH in**: any address, keys only. Deploys come from GitHub's

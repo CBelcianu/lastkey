@@ -5,7 +5,7 @@ design and its reasons are in
 [docs/hosting-handoff.md](../docs/hosting-handoff.md); this file is the
 runbook.
 
-**What it creates:** a Droplet (`fra1`, `s-1vcpu-1gb`, Ubuntu 24.04 by
+**What it creates:** a Droplet (`ams3`, `s-1vcpu-1gb`, Ubuntu 24.04 by
 default), a reserved IP that DNS points at, a firewall (only 22, 80 and 443
 open), the admin SSH key, and a DigitalOcean project grouping them. It also
 makes, once, and keeps in the Pulumi state:
@@ -98,7 +98,7 @@ gh workflow run CI --ref main
 |---|---|---|
 | `domain` | (required) | Served name; `www.` redirects to it |
 | `adminSshPublicKey` | (required) | Signs in as `root` |
-| `region` | `fra1` | Must stay in the EU (privacy notice) |
+| `region` | `ams3` | Must stay in the EU (privacy notice). New accounts couldn't create Droplets in `fra1` in December 2026. |
 | `size` | `s-1vcpu-1gb` | `doctl compute size list` |
 | `image` | `ubuntu-24-04-x64` | `doctl compute image list-distribution` |
 | `databaseUrl` | (none: guests only) | Secret |

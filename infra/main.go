@@ -19,7 +19,7 @@ func main() { pulumi.Run(build) }
 
 func build(ctx *pulumi.Context) error {
 	cfg := config.New(ctx, "")
-	region := withDefault(cfg.Get("region"), "fra1")
+	region := withDefault(cfg.Get("region"), "ams3")
 	size := withDefault(cfg.Get("size"), "s-1vcpu-1gb")
 	image := withDefault(cfg.Get("image"), "ubuntu-24-04-x64")
 	domain := cfg.Require("domain")
