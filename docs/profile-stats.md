@@ -1,7 +1,7 @@
 # Profile stats: design
 
-Status: **agreed, not built.** Next: a mock of the profile section on the
-design canvas, then the build order below.
+Status: **steps 1 to 3 built** (see the build order below). Next: the profile
+section.
 
 Profiles show each player's typing speed: the best and the average, per game
 type and per device. Averages stay cheap however many results a player has,
@@ -45,8 +45,8 @@ separate stats in each.
 - **WPM**: correct characters ÷ 5 per minute, timed by the server's clock.
   Matches already score this way.
 - **Accuracy**: correct keystrokes ÷ typed keystrokes, with backspaces not
-  counted. Practice shows this today; for matches the room counts keystrokes
-  per round.
+  counted. It is kept in hundredths of a percent (0 to 10,000) everywhere:
+  on the wire, in results and in the database.
 
 **What doesn't count.**
 
@@ -69,9 +69,10 @@ Today practice runs entirely in the browser, so its numbers could be forged.
 For signed-in players it moves to the server, scored like a match.
 
 - The client joins with a new mode, `ModePractice`, and the length in
-  seconds. The server answers with one round whose text it picks. About
-  2,000 characters covers 60 seconds at any human speed, so no more text is
-  sent mid-run.
+  seconds. The server answers with a `Practice` message holding the text it
+  picked, and ends the run with `PracticeEnd`, the score. About 2,000
+  characters covers 60 seconds at any human speed, so no more text is sent
+  mid-run.
 - The clock starts when the first key arrives and the run ends after the
   length in server time. Keys go through the same anti-cheat as a match.
 - A dropped connection discards the run. One game at a time per account,
@@ -85,13 +86,13 @@ visible in that browser's practice screen.
 ## 3. Data model
 
 ```sql
--- Every round of a quick-play game, for signed-in seats.
+-- Every round that counts, from quick-play games, for signed-in seats.
 CREATE TABLE round_results (
     game_id   uuid     NOT NULL,
     placement smallint NOT NULL,  -- the seat in game_players
     round     smallint NOT NULL,
     wpm       smallint NOT NULL,
-    accuracy  smallint NOT NULL,  -- tenths of a percent, 0..1000
+    accuracy  smallint NOT NULL,  -- hundredths of a percent, 0..10000
     touch     boolean  NOT NULL,
     flagged   boolean  NOT NULL,  -- anti-cheat flagged this round for review
     PRIMARY KEY (game_id, placement, round),
@@ -105,7 +106,7 @@ CREATE TABLE player_stats (
     touch         boolean  NOT NULL,
     results       integer  NOT NULL,
     wpm_sum       bigint   NOT NULL,
-    accuracy_sum  bigint   NOT NULL,  -- tenths of a percent
+    accuracy_sum  bigint   NOT NULL,
     best_wpm      smallint,           -- NULL until an unflagged result
     best_accuracy smallint,
     best_at       timestamptz,
@@ -119,6 +120,7 @@ The average is `wpm_sum / results`, worked out when a profile is read. A new
 result is one `INSERT ... ON CONFLICT DO UPDATE` that adds to the sums and
 replaces the best if it is higher.
 
+Only rounds that count are kept, so the totals can be rebuilt from them.
 Practice keeps only the totals and the best run's details: at one row update
 per run, a player's 100,000th practice costs the same as their first. Match
 rounds are also kept as rows, since games are already saved, which allows
@@ -135,8 +137,9 @@ The existing pipeline does the work; nothing new waits on the database.
 - `game.Result` gains each round's results per placement (WPM, accuracy,
   touch, whether the anti-cheat flagged that round). The room already has
   these when a round ends.
-- A practice run reaches the same `Recorder` as a result of its own kind,
-  with a run ID (UUIDv7) made by the game node.
+- A finished practice run reaches the same `Recorder` through
+  `Hub.OnPractice` and `RecordPractice`, with a run ID (UUIDv7) made by the
+  game node.
 - The worker writes a game's `round_results` and its `player_stats` updates
   in the **same transaction** as `games` and `game_players`, so a game is
   saved with its stats or not at all.
@@ -150,7 +153,8 @@ The existing pipeline does the work; nothing new waits on the database.
 
 ## 5. Showing it
 
-`GET /api/users/{name}` gains a `stats` list: kind, touch, results, average
+`/api/modes` gains the practice lengths, so the client stops keeping its own
+list. `GET /api/users/{name}` gains a `stats` list: kind, touch, results, average
 WPM and accuracy, and the best with its date and game. It is cached for 60
 seconds like the rest of the profile.
 
