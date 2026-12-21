@@ -16,14 +16,17 @@ makes, once, and keeps in the Pulumi state:
 - the session signing key (`SESSION_KEY`).
 
 **First boot** (cloud-init, [cloudinit.go](cloudinit.go) and
-[server/](server/)): installs Caddy, the `lastkey` service and the deploy
-command, and writes the secrets to `/etc/lastkey/env` (root only). The game
+[server/](server/)): installs Caddy, the `lastkey@` service and the deploy
+commands, and writes the secrets to `/etc/lastkey/env` (root only). The game
 itself arrives with the first deploy.
 
 **Releases** don't go through Pulumi. The CI workflow
 ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) builds every push
-to `main` and sends it to the server, which switches to it, waits for it to
-answer `/healthz`, and switches back if it doesn't. The last five releases
+to `main` and sends it to the server. Each release runs as its own service,
+`lastkey@<commit>`: the new one starts next to the old one, on the same port,
+and takes every new connection once it is up. The old one finishes the games
+being played on it, for up to five minutes, and stops. If the new one doesn't
+start, the old one carries on and the deploy fails. The last five releases
 are kept.
 
 ## First time
@@ -69,8 +72,9 @@ Then:
 | Task | How |
 |---|---|
 | Deploy | Push to `main`. |
-| Roll back | `ssh root@<ip> 'sudo -u deploy env SSH_ORIGINAL_COMMAND=rollback /usr/local/bin/lastkey-deploy'` switches to the release before the current one. Or re-run the deploy job of an older commit in GitHub Actions. |
-| Logs | `ssh root@<ip> journalctl -u lastkey -f` (Caddy: `-u caddy`). First boot: `/var/log/cloud-init-output.log`. |
+| Roll back | `ssh root@<ip> 'sudo -u deploy env SSH_ORIGINAL_COMMAND=rollback /usr/local/bin/lastkey-deploy'` switches to the release before the current one. If that one is still finishing games, they are cut short. Or re-run the deploy job of an older commit in GitHub Actions. |
+| Logs | `ssh root@<ip> "journalctl -u 'lastkey@*' -f"` (Caddy: `-u caddy`). First boot: `/var/log/cloud-init-output.log`. |
+| What is running | `ssh root@<ip> "systemctl list-units 'lastkey@*'"`; `deactivating` is an old release finishing its games |
 | Counters | `ssh root@<ip> curl -s localhost:8080/metrics` |
 | Profiling | `ssh -L 6060:localhost:6060 root@<ip>`, then `go tool pprof http://localhost:6060/debug/pprof/profile` |
 | Change a setting or secret | `pulumi config set [--secret] <name>`, `pulumi up`, then `gh workflow run CI --ref main`. |
@@ -114,5 +118,5 @@ cd infra && gofmt -l . && go vet ./... && go test ./...
 
 The tests render the first-boot setup and check it with cloud-init's
 schema (when cloud-init is installed), run the deploy command against a
-fake server, and run the Pulumi program against mocks. They don't create
+fake server (without systemd, so `lastkey-switch` is only parsed), and run the Pulumi program against mocks. They don't create
 anything.

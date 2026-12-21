@@ -102,7 +102,7 @@ player ──HTTPS/WSS──▶ Caddy :443 ──▶ gamenode 127.0.0.1:8080 ─
   changing if the client is ever hosted on a different domain.
 - **The Droplet holds no data.** Accounts, ratings and match history live in
   Neon, so the server needs no backups and can be replaced at any time.
-  In-progress games are lost on restart (see open issues).
+  A deploy lets games in progress finish; replacing the server ends them.
 - **Database writes stay off the game path.** Rooms report finished games
   through the non-blocking `Hub.OnResult` hook; a background worker in the
   same process saves results and updates ratings in batches. With several
@@ -153,9 +153,9 @@ secret means `pulumi up`, which replaces the Droplet (it's disposable).
 
 1. Install Caddy from its official apt repository.
 2. Create a `lastkey` system user and `/opt/lastkey/releases`.
-3. Install a systemd unit, `lastkey.service`, that runs
-   `/opt/lastkey/current/gamenode -addr 127.0.0.1:8080 -static /opt/lastkey/current/web`
-   as `lastkey`, with `Restart=always`.
+3. Install a systemd template unit, `lastkey@.service`, that runs the release
+   `/opt/lastkey/releases/<commit-sha>/` as `lastkey` on `127.0.0.1:8080`,
+   with `Restart=always` and `-handoff 5m` (see "Deploys without downtime").
 4. Write `/etc/caddy/Caddyfile`:
    ```
    lastkeygame.com {
@@ -173,7 +173,7 @@ secret means `pulumi up`, which replaces the Droplet (it's disposable).
    and the privacy notice promises that IP addresses aren't logged.
    Until the domain exists, use `:80` instead of the hostname (plain HTTP on
    the IP, for testing only).
-5. Let the deploy user restart only `lastkey.service` (a single sudoers rule).
+5. Let the deploy user run only `lastkey-switch` as root (a single sudoers rule).
 6. Install the server's host key from the Pulumi state, and the deploy key
    for the `deploy` user, limited to one command, `lastkey-deploy`.
 
@@ -184,11 +184,32 @@ On every push to `main`, after tests pass:
 1. Build the web client (`npm ci && npm run build`).
 2. Build `gamenode` for `linux/amd64` with `CGO_ENABLED=0`.
 3. Send both over SSH with the deploy key to `lastkey-deploy`, which unpacks
-   them into `/opt/lastkey/releases/<commit-sha>/`, points the
-   `/opt/lastkey/current` symlink at it and restarts `lastkey`.
-4. If the new release doesn't answer `/healthz`, it switches back to the
-   previous one and the workflow fails.
-5. It keeps the last five releases, so a rollback is a symlink change.
+   them into `/opt/lastkey/releases/<commit-sha>/` and runs `lastkey-switch`,
+   which starts it and then stops the release that was running.
+4. If the new release doesn't start, the previous one carries on and the
+   workflow fails.
+5. It keeps the last five releases, so a rollback needs no upload. The
+   `/opt/lastkey/current` symlink names the one that is running.
+
+**Deploys without downtime.** With `-handoff`, game nodes share their port
+(`SO_REUSEPORT`), so the new one starts while the old one still runs, and
+systemd reports it started only once it takes connections (`Type=notify`).
+The old one is then stopped:
+
+- It closes its listener, so every new connection reaches the new one.
+- Quick-play lobbies and practice runs not yet begun move over by themselves
+  (WebSocket close code 4001 tells the client to connect again).
+- Matches and practice runs being played go on to their end, are saved, and
+  only then are their players moved.
+- Private rooms close, after their current game: their codes belong to the
+  old process. Players are asked to create a new one.
+- It exits when nothing is being played, or after five minutes.
+
+While both run, the limits per IP address and "one game per account" are
+kept by each on its own. Both use the database, so migrations must work for
+the release before too (they already had to, for rollbacks).
+
+Releases from before `-handoff` existed don't start under this unit.
 
 App releases deliberately don't go through Pulumi: mixing the two would make
 every deploy an infrastructure change.
@@ -272,9 +293,8 @@ In Google Cloud Console, in a project for LastKey:
 
 ## Open issues to handle before or soon after launch
 
-- **Restarts drop live games.** A deploy restarts the process and ends every
-  match in progress. Later: graceful shutdown (stop starting new games, wait
-  for current ones to finish, with a time limit).
+- **Done: deploys don't drop live games** (see "Deploys without downtime").
+  Replacing the server with `pulumi up` still ends them.
 - **Done: limits per IP address** on connections, requests and joins, in the
   game node (`server/internal/server/limits.go`). They rely on Caddy being
   the only way in and writing the player's address in `X-Forwarded-For`.
