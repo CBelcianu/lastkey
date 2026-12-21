@@ -72,6 +72,17 @@
   .you .wpm {
     color: var(--text);
   }
+  /* On a phone the meter gets its own line, wide enough for its blocks. */
+  @media (max-width: 560px) {
+    li {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.5rem 1rem;
+    }
+    .track {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+  }
   .out {
     font-size: 1.5rem;
     margin: 1rem 0 0;
