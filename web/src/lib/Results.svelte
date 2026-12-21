@@ -43,6 +43,7 @@
         name: p.name,
         href: p.signedIn ? paths.profile(p.name) : undefined,
         guest: !p.signedIn,
+        touch: p.touch,
         disqualified: s?.disqualified ?? false,
         you: game.placements[i] === game.you,
         before: s?.ratingBefore,

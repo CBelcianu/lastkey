@@ -1,5 +1,6 @@
 <script lang="ts">
   import { game } from './game.svelte'
+  import PhoneIcon from './PhoneIcon.svelte'
 </script>
 
 <section>
@@ -14,7 +15,7 @@
   <ul>
     {#each game.players as p (p.id)}
       <li class="px" class:you={p.id === game.you}>
-        {p.name}
+        {p.name}{#if p.touch}<PhoneIcon />{/if}
         {#if !p.signedIn}<span class="muted">· guest</span>{/if}
         {#if p.rating}<span class="rating">{p.rating}{p.provisional ? '?' : ''}</span>{/if}
         {#if p.id === game.host}<span class="muted">· host</span>{/if}

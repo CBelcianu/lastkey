@@ -3,6 +3,7 @@
     name: string
     href?: string // the player's profile, if signed in
     guest: boolean
+    touch?: boolean // typed on a touch screen; known only for the game just played
     deleted?: boolean // shown as "deleted player"
     disqualified: boolean
     you?: boolean
@@ -13,6 +14,7 @@
 
 <script lang="ts">
   import RatingChange from './RatingChange.svelte'
+  import PhoneIcon from './PhoneIcon.svelte'
 
   /** A game's finishing order, winner first. */
   let { rows }: { rows: PlacementRow[] } = $props()
@@ -25,6 +27,7 @@
       <span class="name">
         {#if row.deleted}<span class="muted deleted">deleted player</span>
         {:else if row.href}<a href={row.href}>{row.name}</a>{:else}{row.name}{/if}
+        {#if row.touch}<PhoneIcon />{/if}
         {#if row.guest}<span class="muted tag">guest</span>{/if}
         {#if row.disqualified}<span class="tag dq">disqualified</span>{/if}
       </span>

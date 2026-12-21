@@ -131,12 +131,15 @@ export interface LobbyPlayer {
   alive: boolean
   signedIn: boolean
   provisional: boolean // the rating is still settling
+  touch: boolean // types on a touch screen's keyboard
   rating: number // in the room's mode; 0 shows none
 }
 
 const LOBBY_ALIVE = 1
 const LOBBY_SIGNED_IN = 2
 const LOBBY_PROVISIONAL = 4
+const LOBBY_TOUCH = 8
+const JOIN_TOUCH = 1
 export interface PlayerProgress {
   id: number
   progress: number
@@ -168,6 +171,7 @@ function lobbyPlayer(r: Reader): LobbyPlayer {
     alive: (f & LOBBY_ALIVE) !== 0,
     signedIn: (f & LOBBY_SIGNED_IN) !== 0,
     provisional: (f & LOBBY_PROVISIONAL) !== 0,
+    touch: (f & LOBBY_TOUCH) !== 0,
     rating: r.u16(),
   }
 }
@@ -213,8 +217,13 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
   }
 }
 
-export const encodeJoin = (mode: number, name: string, code: string) =>
-  new Writer(C.Join).u8(mode).str8(name).str8(code).bytes()
+export const encodeJoin = (mode: number, name: string, code: string, touch: boolean) =>
+  new Writer(C.Join)
+    .u8(mode)
+    .str8(name)
+    .str8(code)
+    .u8(touch ? JOIN_TOUCH : 0)
+    .bytes()
 
 export const encodeStart = () => new Writer(C.Start).bytes()
 

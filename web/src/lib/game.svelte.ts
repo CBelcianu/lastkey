@@ -41,7 +41,7 @@ export class Game {
   placements = $state<number[]>([])
   /** Who finished where, winner first; a snapshot, as players may leave
    *  after the game. */
-  standings = $state<{ name: string; signedIn: boolean }[]>([])
+  standings = $state<{ name: string; signedIn: boolean; touch: boolean }[]>([])
   gameId = $state('') // the finished game, for looking up its saved result
   rtt = $state<number | null>(null)
   disqualified = $state('') // reason, if the server disqualified you this game
@@ -61,7 +61,7 @@ export class Game {
     this.error = ''
     this.phase = 'joining'
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.send(P.encodeJoin(mode, name, code))
+      this.sendJoin()
       return
     }
     this.connect()
@@ -154,8 +154,7 @@ export class Game {
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     ws.onopen = () => {
-      const [mode, name, code] = this.lastJoin
-      this.send(P.encodeJoin(mode, name, code))
+      this.sendJoin()
       this.startTimers()
     }
     ws.onmessage = (e) => this.onMessage(e.data as ArrayBuffer)
@@ -171,6 +170,13 @@ export class Game {
         this.phase = 'menu'
       }
     }
+  }
+
+  /** Joins as lastJoin. Players on a touch screen (a phone or tablet,
+   *  whose main pointer is a finger) are marked so for everyone. */
+  private sendJoin() {
+    const [mode, name, code] = this.lastJoin
+    this.send(P.encodeJoin(mode, name, code, matchMedia('(pointer: coarse)').matches))
   }
 
   private send(b: Uint8Array) {
@@ -255,7 +261,7 @@ export class Game {
         this.placements = m.order
         this.standings = m.order.map((id) => {
           const p = this.players.find((q) => q.id === id)
-          return { name: p?.name ?? '?', signedIn: p?.signedIn ?? false }
+          return { name: p?.name ?? '?', signedIn: p?.signedIn ?? false, touch: p?.touch ?? false }
         })
         this.gameId = m.gameId
         this.phase = 'over'

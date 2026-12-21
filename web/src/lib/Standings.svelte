@@ -1,5 +1,6 @@
 <script lang="ts">
   import { game } from './game.svelte'
+  import PhoneIcon from './PhoneIcon.svelte'
 
   const total = $derived(Math.max(1, game.text.length))
   const blocks = 24 // progress is shown in whole blocks, like an arcade meter
@@ -11,7 +12,7 @@
 <ol style:--blocks={blocks}>
   {#each alive as p (p.id)}
     <li class:you={p.id === game.you} class:px={p.id === game.you}>
-      <span class="name">{p.name}</span>
+      <span class="name"><span class="text">{p.name}</span>{#if p.touch}<PhoneIcon />{/if}</span>
       <span class="track" aria-hidden="true"><span class="fill" style:width="{(100 * filled(p.progress)) / blocks}%"></span></span>
       <span class="wpm">{p.wpm} wpm</span>
     </li>
@@ -42,8 +43,13 @@
     background: var(--panel);
   }
   .name {
+    display: flex;
+    align-items: center;
+    min-width: 0;
     font-family: var(--font-display);
     font-size: 0.75rem;
+  }
+  .text {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
