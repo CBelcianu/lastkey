@@ -4,12 +4,19 @@
 </script>
 
 <section>
-  {#if game.isQuick}
+  {#if game.isQuick && game.isDuel}
+    <h2>Finding an opponent…</h2>
+    <p class="muted">The match starts as soon as someone joins. First to win {game.roundsToWin} rounds.</p>
+  {:else if game.isQuick}
     <h2>Finding players…</h2>
     <p class="muted">The game starts when the lobby is full, or shortly after a second player joins.</p>
   {:else}
     <h2>Private room <code>{game.code}</code></h2>
-    <p class="muted">Share the code with friends. The host starts the game.</p>
+    <p class="muted">
+      {game.isDuel
+        ? `1v1: first to win ${game.roundsToWin} rounds. Share the code with a friend. The host starts the game.`
+        : 'Battle royale. Share the code with friends. The host starts the game.'}
+    </p>
   {/if}
 
   <ul>

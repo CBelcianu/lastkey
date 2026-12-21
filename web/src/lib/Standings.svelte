@@ -12,7 +12,9 @@
 <ol style:--blocks={blocks}>
   {#each alive as p (p.id)}
     <li class:you={p.id === game.you} class:px={p.id === game.you}>
-      <span class="name"><span class="text">{p.name}</span>{#if p.touch}<PhoneIcon />{/if}</span>
+      <span class="name"><span class="text">{p.name}</span>{#if p.touch}<PhoneIcon />{/if}{#if game.isDuel && p.rating}<span
+            class="rating">{p.rating}{p.provisional ? '?' : ''}</span
+          >{/if}</span>
       <span class="track" aria-hidden="true"><span class="fill" style:width="{(100 * filled(p.progress)) / blocks}%"></span></span>
       <span class="wpm">{p.wpm} wpm</span>
     </li>
@@ -44,12 +46,20 @@
   }
   .name {
     display: flex;
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
     align-items: center;
     min-width: 0;
     font-family: var(--font-display);
     font-size: 0.75rem;
   }
+  .rating {
+    flex-basis: 100%;
+    font-size: 0.625rem;
+    color: var(--muted);
+  }
   .text {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

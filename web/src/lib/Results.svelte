@@ -51,7 +51,18 @@
       }
     }),
   )
+  // 1v1: rounds won by you and by your opponent.
+  const score = $derived(
+    [game.you, game.placements.find((id) => id !== game.you) ?? -1].map((id) => game.points[id] ?? 0),
+  )
+  const cutShort = $derived(Math.max(...score) < game.roundsToWin)
   const mine = $derived(myPlace > 0 ? saved?.players[myPlace - 1] : undefined)
+  const unrated = $derived.by(() => {
+    if (!game.isQuick) return "Unrated: private rooms don't count toward ratings."
+    if (game.isDuel && game.standings.every((p) => p.signedIn))
+      return 'Unrated: you two have already played several rated matches in the last 24 hours.'
+    return 'Unrated: a game needs at least two signed-in players to count.'
+  })
 </script>
 
 <section>
@@ -60,17 +71,24 @@
     <p class="muted sub">Reason: {game.disqualified}.</p>
   {:else if myPlace === 1}
     <h2>You won</h2>
+  {:else if game.isDuel}
+    <h2>You lost</h2>
   {:else}
     <h2>#{myPlace} of {game.placements.length}</h2>
+  {/if}
+
+  {#if game.isDuel}
+    <p class="score" aria-label="You {score[0]}, opponent {score[1]}">{score[0]}–{score[1]}</p>
+    {#if cutShort && myPlace === 1}
+      <p class="muted sub">Your opponent left or was disqualified.</p>
+    {/if}
   {/if}
 
   <p class="muted sub rating">
     {#if mine?.ratingBefore !== undefined && mine?.ratingAfter !== undefined}
       Rating {mine.ratingBefore} → <RatingChange before={mine.ratingBefore} after={mine.ratingAfter} />
     {:else if saved && account.signedIn && !saved.rated}
-      {game.isQuick
-        ? 'Unrated: a game needs at least two signed-in players to count.'
-        : "Unrated: private rooms don't count toward ratings."}
+      {unrated}
     {:else if account.status === 'guest' && game.isQuick}
       <a href={account.signInHref()}>Sign in</a> to get a rating for games like this.
     {/if}
@@ -96,6 +114,12 @@
   h2 {
     margin: 0;
     font-size: clamp(1.75rem, 7vw, 3rem);
+  }
+  .score {
+    margin: 1rem 0 0;
+    font-family: var(--font-display);
+    font-size: 2rem;
+    color: var(--accent-text);
   }
   .sub {
     margin: 0.75rem 0 0;

@@ -23,6 +23,8 @@ export const DisqualifyReason: Record<number, string> = {
   2: 'your typing rhythm was too regular to be human',
 }
 export const Mode = { Quick: 0, Create: 1, Join: 2, Practice: 3 } as const
+/** Game mode IDs, as registered on the server. */
+export type GameMode = 'royale' | 'duel'
 export const BACKSPACE = 0x08
 export const MAX_KEYS_PER_BATCH = 64
 
@@ -153,6 +155,7 @@ export interface PlayerProgress {
 }
 export interface RoundResult extends PlayerProgress {
   eliminated: boolean
+  points: number // rounds won so far, in a mode with roundsToWin
 }
 /** A practice run's score, from the server. */
 export interface PracticeEnd {
@@ -164,7 +167,7 @@ export interface PracticeEnd {
 
 /** A message from the server, decoded. Times are in milliseconds. */
 export type ServerMessage =
-  | { type: typeof S.Welcome; you: number; code: string; maxPlayers: number }
+  | { type: typeof S.Welcome; you: number; code: string; maxPlayers: number; game: string; roundsToWin: number }
   | { type: typeof S.Lobby; host: number; players: LobbyPlayer[] }
   | { type: typeof S.RoundStart; round: number; countdown: number; duration: number; text: string }
   | { type: typeof S.Progress; round: number; elapsed: number; players: PlayerProgress[] }
@@ -198,7 +201,7 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
     const type = r.u8()
     switch (type) {
       case S.Welcome:
-        return { type, you: r.u8(), code: r.str8(), maxPlayers: r.u8() }
+        return { type, you: r.u8(), code: r.str8(), maxPlayers: r.u8(), game: r.str8(), roundsToWin: r.u8() }
       case S.Lobby:
         return { type, host: r.u8(), players: r.list(() => lobbyPlayer(r)) }
       case S.RoundStart:
@@ -210,12 +213,11 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
           elapsed: r.u16(),
           players: r.list(() => ({ id: r.u8(), progress: r.u16(), wpm: r.u16() })),
         }
-      case S.RoundEnd:
-        return {
-          type,
-          round: r.u8(),
-          players: r.list(() => ({ id: r.u8(), progress: r.u16(), wpm: r.u16(), eliminated: r.bool() })),
-        }
+      case S.RoundEnd: {
+        const round = r.u8()
+        const rows = r.list(() => ({ id: r.u8(), progress: r.u16(), wpm: r.u16(), eliminated: r.bool() }))
+        return { type, round, players: rows.map((row) => ({ ...row, points: r.u8() })) }
+      }
       case S.GameOver:
         return { type, gameId: r.uuid(), mode: r.str8(), order: r.list(() => r.u8()) }
       case S.Error:
@@ -236,14 +238,22 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
   }
 }
 
-/** seconds is a practice run's length, for Mode.Practice. */
-export const encodeJoin = (mode: number, name: string, code: string, touch: boolean, seconds = 0) =>
+export interface Join {
+  mode: number // one of Mode
+  name?: string
+  code?: string // room code, for Mode.Join
+  game?: GameMode // for Mode.Quick and Mode.Create
+  seconds?: number // a practice run's length, for Mode.Practice
+}
+
+export const encodeJoin = (j: Join, touch: boolean) =>
   new Writer(C.Join)
-    .u8(mode)
-    .str8(name)
-    .str8(code)
+    .u8(j.mode)
+    .str8(j.name ?? '')
+    .str8(j.code ?? '')
     .u8(touch ? JOIN_TOUCH : 0)
-    .u8(seconds)
+    .u8(j.seconds ?? 0)
+    .str8(j.game ?? '')
     .bytes()
 
 export const encodeStart = () => new Writer(C.Start).bytes()

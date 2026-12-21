@@ -31,6 +31,8 @@ export class Game {
   host = $state(NO_HOST)
   code = $state('')
   maxPlayers = $state(16)
+  mode = $state<P.GameMode>('royale') // what this room plays
+  roundsToWin = $state(0) // first to win this many rounds; 0: elimination
   players = $state<Player[]>([])
   round = $state(0)
   text = $state('')
@@ -39,6 +41,10 @@ export class Game {
   endAt = $state(0)
   now = $state(performance.now())
   lastRound = $state<RoundRow[]>([])
+  /** Rounds won this game by each player ID, in a mode with roundsToWin. */
+  points = $state<Record<number, number>>({})
+  /** Who won the last round, or -1; in a mode with roundsToWin. */
+  roundWinner = $state(-1)
   placements = $state<number[]>([])
   /** Who finished where, winner first; a snapshot, as players may leave
    *  after the game. */
@@ -57,14 +63,17 @@ export class Game {
   isQuick = $derived(this.host === NO_HOST)
 
   private ws: WebSocket | null = null
-  private lastJoin: [mode: number, name: string, code: string, seconds: number] = [P.Mode.Quick, '', '', 0]
+  /** 1v1: rounds are won instead of survived. */
+  isDuel = $derived(this.roundsToWin > 0)
+
+  private lastJoin: P.Join = { mode: P.Mode.Quick }
   private roomClosed = false // the private room we played in is gone
   private keys: number[] = []
   private lastKeyAt = 0
   private timers: number[] = []
 
-  join(mode: number, name: string, code = '') {
-    this.lastJoin = [mode, name, code, 0]
+  join(join: P.Join) {
+    this.lastJoin = join
     this.error = ''
     this.phase = 'joining'
     if (this.ws?.readyState === WebSocket.OPEN) {
@@ -75,16 +84,16 @@ export class Game {
   }
 
   playAgain() {
-    const name = this.lastJoin[1]
+    const { name } = this.lastJoin
     if (this.isQuick) {
-      this.join(P.Mode.Quick, name)
+      this.join({ mode: P.Mode.Quick, name, game: this.mode })
     } else if (this.roomClosed) {
       this.toMenu(ROOM_CLOSED)
     } else if (this.ws?.readyState === WebSocket.OPEN) {
       // The server already put this private room back in its lobby.
       this.phase = 'lobby'
     } else {
-      this.join(P.Mode.Join, name, this.code)
+      this.join({ mode: P.Mode.Join, name, code: this.code })
     }
   }
 
@@ -102,7 +111,7 @@ export class Game {
     this.practiceEnd = null
     this.keys = []
     this.lastKeyAt = 0
-    this.lastJoin = [P.Mode.Practice, '', '', seconds]
+    this.lastJoin = { mode: P.Mode.Practice, seconds }
     if (this.ws?.readyState === WebSocket.OPEN) this.sendJoin()
     else if (!this.ws) this.connect() // else it's connecting, and joins once open
   }
@@ -224,7 +233,7 @@ export class Game {
         this.connect()
         break
       case 'lobby':
-        if (this.isQuick) this.join(P.Mode.Quick, this.lastJoin[1])
+        if (this.isQuick) this.join({ mode: P.Mode.Quick, name: this.lastJoin.name, game: this.mode })
         else this.toMenu(ROOM_CLOSED)
         break
       case 'over':
@@ -232,7 +241,7 @@ export class Game {
         break
       case 'practice':
         if (this.practiceEnd || this.disqualified) break // the next run connects again
-        if (this.lastKeyAt === 0) this.startPractice(this.lastJoin[3])
+        if (this.lastKeyAt === 0) this.startPractice(this.lastJoin.seconds ?? 0)
         else this.disconnected()
         break
       default:
@@ -243,8 +252,7 @@ export class Game {
   /** Joins as lastJoin. Players on a touch screen (a phone or tablet,
    *  whose main pointer is a finger) are marked so for everyone. */
   private sendJoin() {
-    const [mode, name, code, seconds] = this.lastJoin
-    this.send(P.encodeJoin(mode, name, code, matchMedia('(pointer: coarse)').matches, seconds))
+    this.send(P.encodeJoin(this.lastJoin, matchMedia('(pointer: coarse)').matches))
   }
 
   private send(b: Uint8Array) {
@@ -276,6 +284,8 @@ export class Game {
         this.you = m.you
         this.code = m.code
         this.maxPlayers = m.maxPlayers
+        this.mode = m.game as P.GameMode
+        this.roundsToWin = m.roundsToWin
         this.players = []
         this.placements = []
         this.lastRound = []
@@ -297,7 +307,11 @@ export class Game {
 
       case P.S.RoundStart: {
         this.round = m.round
-        if (this.round === 1) this.disqualified = '' // a new game in the same room
+        if (this.round === 1) {
+          // Maybe a new game in the same room.
+          this.disqualified = ''
+          this.points = {}
+        }
         this.text = m.text
         this.input = ''
         this.keys = []
@@ -323,6 +337,8 @@ export class Game {
         this.flushKeys()
         this.applyProgress(m.players)
         this.lastRound = m.players
+        this.roundWinner = m.players.find((p) => p.points > (this.points[p.id] ?? 0))?.id ?? -1
+        for (const p of m.players) this.points[p.id] = p.points
         this.phase = 'intermission'
         break
 

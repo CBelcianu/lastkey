@@ -8,6 +8,8 @@
       ? Math.ceil((game.startAt - game.now) / 1000)
       : Math.max(0, Math.ceil((game.endAt - game.now) / 1000)),
   )
+  const opponent = $derived(game.players.find((p) => p.id !== game.you))
+  const score = $derived([game.points[game.you] ?? 0, game.points[opponent?.id ?? -1] ?? 0])
   const spectating = $derived(!game.me?.alive)
 </script>
 
@@ -29,10 +31,17 @@
         <span class="value">0</span>
       {/if}
     </div>
-    <div class="alive">
-      <span class="label">Alive</span>
-      <span class="value">{game.players.filter((p) => p.alive).length}<small>/{game.players.length}</small></span>
-    </div>
+    {#if game.isDuel}
+      <div class="alive">
+        <span class="label">Score</span>
+        <span class="value" aria-label="You {score[0]}, opponent {score[1]}">{score[0]}–{score[1]}</span>
+      </div>
+    {:else}
+      <div class="alive">
+        <span class="label">Alive</span>
+        <span class="value">{game.players.filter((p) => p.alive).length}<small>/{game.players.length}</small></span>
+      </div>
+    {/if}
   </div>
 
   {#if game.disqualified}
@@ -51,6 +60,11 @@
 
   {#if game.phase === 'intermission'}
     <div class="round-end">
+      {#if game.isDuel}
+        <span class={game.roundWinner === game.you ? 'won' : 'cut'}>
+          {game.roundWinner === game.you ? 'Round won' : 'Round lost'}
+        </span>
+      {/if}
       {#each game.lastRound.filter((r) => r.eliminated) as r (r.id)}
         <span class="cut">{game.nameOf(r.id)} eliminated · {r.wpm} wpm</span>
       {/each}
@@ -113,6 +127,9 @@
     flex-wrap: wrap;
     gap: 0.4rem 1rem;
     font-size: 1.5rem;
+  }
+  .won {
+    color: var(--accent-text);
   }
   .cut {
     color: var(--bad);

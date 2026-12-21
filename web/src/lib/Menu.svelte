@@ -1,6 +1,6 @@
 <script lang="ts">
   import { game } from './game.svelte'
-  import { Mode } from './protocol'
+  import { Mode, type GameMode, type Join } from './protocol'
   import { account } from './account.svelte'
   import Logo from './Logo.svelte'
 
@@ -14,9 +14,15 @@
 
   let name = $state(loadName())
   let code = $state('')
+  let choosingRoom = $state(false) // picking the private room's mode
   const busy = $derived(game.phase === 'joining')
 
-  function go(mode: number) {
+  const games: { id: GameMode; name: string; about: string }[] = [
+    { id: 'royale', name: 'Battle royale', about: 'Up to 16 players · slowest go out' },
+    { id: 'duel', name: '1v1', about: 'Two players · first to win two rounds' },
+  ]
+
+  function go(join: Join) {
     account.signinError = ''
     account.notice = ''
     // Signed-in players play under their username; the server ignores this.
@@ -28,7 +34,7 @@
         // storage unavailable: the name just isn't remembered
       }
     }
-    game.join(mode, n, mode === Mode.Join ? code.trim().toUpperCase() : '')
+    game.join({ ...join, name: n })
   }
 </script>
 
@@ -37,7 +43,7 @@
   <div class="intro">
     <p class="tagline">Last typist standing</p>
     <p class="muted">
-      Everyone types the same text. After each round the slowest are eliminated, until one player is left.
+      Everyone types the same text, and the fastest typist wins. Play a crowd, or one opponent.
     </p>
   </div>
 
@@ -51,16 +57,31 @@
       </label>
     {/if}
 
-    <button class="primary big" disabled={busy} onclick={() => go(Mode.Quick)}>
-      {busy ? 'Finding a game…' : 'Quick play'}
-    </button>
-    <button disabled={busy} onclick={() => go(Mode.Create)}>Create private room</button>
+    {#each games as g (g.id)}
+      <div class="mode">
+        <button class="primary big" disabled={busy} aria-describedby="about-{g.id}" onclick={() => go({ mode: Mode.Quick, game: g.id })}>
+          {g.name}
+        </button>
+        <span class="muted" id="about-{g.id}">{g.about}</span>
+      </div>
+    {/each}
+
+    {#if choosingRoom}
+      <div class="rooms" role="group" aria-label="Private room">
+        <span class="muted">Private room for</span>
+        {#each games as g (g.id)}
+          <button disabled={busy} onclick={() => go({ mode: Mode.Create, game: g.id })}>{g.name}</button>
+        {/each}
+      </div>
+    {:else}
+      <button disabled={busy} onclick={() => (choosingRoom = true)}>Create private room</button>
+    {/if}
 
     <form
       class="join"
       onsubmit={(e) => {
         e.preventDefault()
-        if (code.trim()) go(Mode.Join)
+        if (code.trim()) go({ mode: Mode.Join, code: code.trim().toUpperCase() })
       }}
     >
       <input bind:value={code} maxlength="5" placeholder="Room code" aria-label="Room code" />
@@ -134,6 +155,21 @@
   .big {
     font-size: 1rem;
     padding: 1.1rem 1.5rem;
+  }
+  .mode {
+    display: grid;
+    gap: 0.6rem;
+    font-size: 1.3rem;
+    line-height: 1.1;
+  }
+  .rooms {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.9rem 1.25rem;
+    font-size: 1.4rem;
+  }
+  .rooms span {
+    grid-column: 1 / -1;
   }
   .join {
     display: grid;
