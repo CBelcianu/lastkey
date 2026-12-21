@@ -20,6 +20,10 @@ type Hub struct {
 	// It must not block: hand the result to a queue or channel.
 	OnResult func(Result)
 
+	// OnPractice, if set, is called when a practice run finishes. It must
+	// not block either.
+	OnPractice func(PracticeResult)
+
 	mu    sync.Mutex
 	rooms map[string]*Room
 	quick *Room // the quick-play lobby currently being filled
@@ -70,9 +74,9 @@ func (h *Hub) Join(c *Client, mode byte, who Entrant, code string) (*Room, error
 
 // Practice starts a solo practice run of the given length for c, a
 // signed-in player, who then practices instead of playing in any room.
-// Lengths are PracticeLengths.
-func (h *Hub) Practice(c *Client, seconds int) (Play, error) {
-	return seated(h, c, func() (Play, error) { return newPractice(&h.cfg, c, seconds) })
+// Lengths are PracticeLengths; touch says c types on a touch screen.
+func (h *Hub) Practice(c *Client, seconds int, touch bool) (Play, error) {
+	return seated(h, c, func() (Play, error) { return newPractice(&h.cfg, c, seconds, touch, h.OnPractice) })
 }
 
 // seated runs join with c holding its account's seat, so that the account

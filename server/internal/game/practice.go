@@ -41,6 +41,17 @@ type Play interface {
 	Leave(c *Client)
 }
 
+// PracticeResult is a finished practice run, reported for profile stats.
+// Runs left before their end, or disqualified, aren't reported.
+type PracticeResult struct {
+	RunID   GameID // a UUIDv7, like a game's
+	UserID  int64
+	Seconds int  // the run's length, one of PracticeLengths
+	Touch   bool // typed on a touch screen's keyboard
+	EndedAt time.Time
+	Speed   Speed
+}
+
 // practice is one solo run, scored like a match round: the clock starts
 // when the first key arrives, and the run ends after its length in server
 // time. The keys go through the match anti-cheat. A run the player leaves
@@ -50,9 +61,12 @@ type Play interface {
 // timer ends the run. A lock covers the two, and a leave from another
 // connection taking over the account.
 type practice struct {
-	c      *Client
-	length time.Duration
-	text   []byte
+	c       *Client
+	seconds int
+	length  time.Duration
+	touch   bool
+	text    []byte
+	onEnd   func(PracticeResult) // may be nil
 
 	mu      sync.Mutex
 	over    bool
@@ -64,7 +78,8 @@ type practice struct {
 }
 
 // newPractice starts a run of length seconds for c and sends it its text.
-func newPractice(cfg *Config, c *Client, seconds int) (*practice, error) {
+// onEnd, if not nil, hears of the run if it finishes; it must not block.
+func newPractice(cfg *Config, c *Client, seconds int, touch bool, onEnd func(PracticeResult)) (*practice, error) {
 	if !slices.Contains(PracticeLengths, seconds) {
 		return nil, ErrPracticeLength
 	}
@@ -72,11 +87,14 @@ func newPractice(cfg *Config, c *Client, seconds int) (*practice, error) {
 		return nil, ErrPracticeSignedIn // guests practice in the browser
 	}
 	p := &practice{
-		c:      c,
-		length: time.Duration(seconds) * time.Second,
-		text:   RandomText(practiceWords, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))),
-		ac:     anticheat.NewTracker(&cfg.AntiCheat),
-		limit:  newKeyLimiter(cfg.KeyRate, cfg.KeyBurst, time.Now()),
+		c:       c,
+		seconds: seconds,
+		length:  time.Duration(seconds) * time.Second,
+		touch:   touch,
+		onEnd:   onEnd,
+		text:    RandomText(practiceWords, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))),
+		ac:      anticheat.NewTracker(&cfg.AntiCheat),
+		limit:   newKeyLimiter(cfg.KeyRate, cfg.KeyBurst, time.Now()),
 	}
 	p.attempt.reset(len(p.text))
 	c.Send(protocol.Practice{Seconds: uint8(seconds), Text: string(p.text)}.Encode())
@@ -138,20 +156,32 @@ func (p *practice) end() {
 // anti-cheat disqualified it.
 func (p *practice) finish() {
 	p.stop()
-	wpm := p.attempt.wpm(p.length, p.length)
-	for _, f := range p.ac.Evaluate(float64(wpm), p.attempt.correct) {
+	speed := Speed{
+		WPM:      p.attempt.wpm(p.length, p.length),
+		Accuracy: p.attempt.accuracy(),
+		Correct:  p.attempt.correct,
+	}
+	for _, f := range p.ac.Evaluate(float64(speed.WPM), p.attempt.correct) {
 		if f.Severity == anticheat.Disqualify {
 			p.disqualify(f)
 			return
 		}
+		speed.Flagged = true
 		stats.Reviews[f.Reason].Add(1)
 	}
 	p.c.Send(protocol.PracticeEnd{
-		WPM:      wpm,
-		Accuracy: p.attempt.accuracy(),
-		Correct:  uint16(p.attempt.correct),
+		WPM:      speed.WPM,
+		Accuracy: speed.Accuracy,
+		Correct:  uint16(speed.Correct),
 		Typed:    uint16(min(p.attempt.typed, 0xffff)),
 	}.Encode())
+	if p.onEnd != nil {
+		now := time.Now()
+		p.onEnd(PracticeResult{
+			RunID: NewGameID(now), UserID: p.c.UserID, Seconds: p.seconds,
+			Touch: p.touch, EndedAt: now, Speed: speed,
+		})
+	}
 }
 
 func (p *practice) disqualify(f anticheat.Flag) {

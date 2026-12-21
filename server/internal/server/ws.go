@@ -127,7 +127,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 // result is nil on an error, never a nil room in a non-nil Play.
 func (s *Server) join(ctx context.Context, c *game.Client, username string, m protocol.Join) (game.Play, error) {
 	if m.Mode == protocol.ModePractice {
-		return s.Hub.Practice(c, int(m.Seconds))
+		return s.Hub.Practice(c, int(m.Seconds), m.Touch)
 	}
 	who := s.entrant(ctx, c, username, m.Name)
 	who.Touch = m.Touch

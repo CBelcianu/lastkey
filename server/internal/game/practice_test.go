@@ -21,7 +21,7 @@ func startPracticeOf(t *testing.T, hub *Hub, userID int64, length time.Duration)
 	t.Helper()
 	c := NewClient()
 	c.UserID = userID
-	play, err := hub.Practice(c, 15)
+	play, err := hub.Practice(c, 15, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +34,25 @@ func startPracticeOf(t *testing.T, hub *Hub, userID int64, length time.Duration)
 	return c, p, start.Text
 }
 
+// reported collects the practice runs hub reports.
+func reported(hub *Hub) chan PracticeResult {
+	ch := make(chan PracticeResult, 8)
+	hub.OnPractice = func(r PracticeResult) { ch <- r }
+	return ch
+}
+
+func noneReported(t *testing.T, ch chan PracticeResult) {
+	t.Helper()
+	select {
+	case r := <-ch:
+		t.Errorf("run reported: %+v", r)
+	default:
+	}
+}
+
 func TestPracticeIsScoredFromItsFirstKey(t *testing.T) {
 	hub := NewHub(fastConfig(16))
+	runs := reported(hub)
 	// A second: speeds read 0 before then, as in a match.
 	c, p, text := startPracticeOf(t, hub, 1, time.Second)
 
@@ -56,16 +73,24 @@ func TestPracticeIsScoredFromItsFirstKey(t *testing.T) {
 		t.Errorf("practice end = %+v, want %+v", end, want)
 	}
 
+	run := <-runs
+	if run.UserID != 1 || run.Seconds != 15 || run.Touch || run.RunID == (GameID{}) || run.EndedAt.IsZero() ||
+		run.Speed != (Speed{WPM: 180, Accuracy: 10000 * 15 / 16, Correct: 15}) {
+		t.Errorf("reported run = %+v", run)
+	}
+
 	p.Keys(c, typeChars(text, 5)) // after the end: ignored
 	select {
 	case msg := <-c.Out:
 		t.Errorf("message %#x after the run ended", protocol.TypeOf(msg))
 	case <-time.After(testRun):
 	}
+	noneReported(t, runs)
 }
 
 func TestPracticeGoesThroughTheAntiCheat(t *testing.T) {
 	hub := NewHub(fastConfig(16))
+	runs := reported(hub)
 	c, p, text := startPractice(t, hub, 1)
 
 	p.Keys(c, typeChars(text, 45)) // 44 gaps of exactly 100 ms: a bot's cadence
@@ -78,10 +103,12 @@ func TestPracticeGoesThroughTheAntiCheat(t *testing.T) {
 		t.Errorf("message %#x after the disqualification", protocol.TypeOf(msg))
 	case <-time.After(testRun + practiceGrace):
 	}
+	noneReported(t, runs)
 }
 
 func TestPracticeLeftBeforeItsEndIsDropped(t *testing.T) {
 	hub := NewHub(fastConfig(16))
+	runs := reported(hub)
 	c, p, text := startPractice(t, hub, 1)
 
 	p.Keys(c, typeChars(text, 5))
@@ -91,20 +118,21 @@ func TestPracticeLeftBeforeItsEndIsDropped(t *testing.T) {
 		t.Errorf("message %#x from a run that was left", protocol.TypeOf(msg))
 	case <-time.After(testRun + practiceGrace + 50*time.Millisecond):
 	}
+	noneReported(t, runs)
 }
 
 func TestPracticeIsForSignedInPlayersAndItsLengths(t *testing.T) {
 	hub := NewHub(fastConfig(16))
-	if _, err := hub.Practice(NewClient(), 15); err != ErrPracticeSignedIn {
+	if _, err := hub.Practice(NewClient(), 15, false); err != ErrPracticeSignedIn {
 		t.Errorf("guest practice: err = %v, want %v", err, ErrPracticeSignedIn)
 	}
 	c := NewClient()
 	c.UserID = 1
-	if _, err := hub.Practice(c, 20); err != ErrPracticeLength {
+	if _, err := hub.Practice(c, 20, false); err != ErrPracticeLength {
 		t.Errorf("20 s practice: err = %v, want %v", err, ErrPracticeLength)
 	}
 	for _, s := range PracticeLengths {
-		if _, err := hub.Practice(c, s); err != nil {
+		if _, err := hub.Practice(c, s, false); err != nil {
 			t.Errorf("%d s practice: %v", s, err)
 		}
 	}

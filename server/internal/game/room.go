@@ -67,6 +67,18 @@ type Placement struct {
 	Name         string
 	Disqualified bool
 	Flags        []anticheat.Flag
+	Touch        bool    // typed on a touch screen's keyboard
+	Rounds       []Speed // each round the player typed to its end, first round first
+}
+
+// Speed is how fast and accurately a player typed in one round or practice
+// run, as the server measured it.
+type Speed struct {
+	Round    int    // the round number; 0 for a practice run
+	WPM      uint16 // correct characters ÷ 5 per minute
+	Accuracy uint16 // correct keystrokes per 10,000 typed, backspaces not counted
+	Correct  int    // length of the correctly typed prefix
+	Flagged  bool   // the anti-cheat flagged it for review
 }
 
 // Entrant is how a player appears in a room's lobby.
@@ -142,6 +154,7 @@ type player struct {
 	ac           anticheat.Tracker
 	flags        []anticheat.Flag
 	disqualified bool
+	rounds       []Speed // the rounds of this game typed to their end
 }
 
 // Room is one match. All match state is owned by the room's goroutine and
@@ -415,7 +428,7 @@ func (r *Room) onTimer(now time.Time) {
 func (r *Room) startGame() {
 	r.timer.Stop()
 	for _, p := range r.players {
-		p.flags, p.disqualified = nil, false
+		p.flags, p.disqualified, p.rounds = nil, false, nil
 	}
 	r.phase = phaseCountdown // leave the lobby before updateAccepting
 	r.updateAccepting()
@@ -468,7 +481,12 @@ func (r *Room) endRound(now time.Time) {
 	dqs := r.roundDQs
 	contenders := make([]*player, 0, len(alive))
 	for _, p := range alive {
-		if f, dq := r.judge(p, now); dq {
+		f, dq, reviewed := r.judge(p, now)
+		p.rounds = append(p.rounds, Speed{
+			Round: r.round, WPM: r.wpm(p, now), Accuracy: p.attempt.accuracy(),
+			Correct: p.attempt.correct, Flagged: reviewed,
+		})
+		if dq {
 			r.knockOut(p, f)
 			dqs++
 		} else {
@@ -526,6 +544,7 @@ func (r *Room) gameOver() {
 			p := r.playerByID(id)
 			res.Placements[i] = Placement{
 				UserID: p.c.UserID, Name: p.name, Disqualified: p.disqualified, Flags: p.flags,
+				Touch: p.touch, Rounds: p.rounds,
 			}
 		}
 		r.hub.OnResult(res)
@@ -569,21 +588,21 @@ func (r *Room) backToLobby() {
 
 // --- anti-cheat ---
 
-// judge runs the end-of-round checks on p, records every flag, and reports
-// whether p is disqualified (and by which flag).
-func (r *Room) judge(p *player, now time.Time) (anticheat.Flag, bool) {
+// judge runs the end-of-round checks on p and records every flag. It
+// reports whether p is disqualified (and by which flag), and whether any
+// flag was for review only.
+func (r *Room) judge(p *player, now time.Time) (dq anticheat.Flag, found, reviewed bool) {
 	flags := p.ac.Evaluate(float64(r.wpm(p, now)), p.attempt.correct)
 	p.flags = append(p.flags, flags...)
-	var dq anticheat.Flag
-	found := false
 	for _, f := range flags {
 		if f.Severity == anticheat.Disqualify && !found {
 			dq, found = f, true
 		} else if f.Severity == anticheat.Review {
+			reviewed = true
 			stats.Reviews[f.Reason].Add(1)
 		}
 	}
-	return dq, found
+	return dq, found, reviewed
 }
 
 // disqualifyNow removes p in the middle of a round, for evidence that cannot

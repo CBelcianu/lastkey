@@ -70,7 +70,7 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 		c := NewClient()
 		c.UserID = int64(100 + i)
 		bot(t, room, c, i*5, results) // player i types i*5 chars per round
-		if id, err := room.Join(c, Entrant{Name: string(rune('a' + i))}); err != nil || id != uint8(i) {
+		if id, err := room.Join(c, Entrant{Name: string(rune('a' + i)), Touch: i == 4}); err != nil || id != uint8(i) {
 			t.Fatalf("join %d: id=%d err=%v", i, id, err)
 		}
 	}
@@ -99,6 +99,21 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 	// 5 alive -> cut 2 -> 3 -> cut 1 -> 2 -> cut 1 -> winner: 3 rounds.
 	if gotResult.Rounds != 3 {
 		t.Fatalf("rounds = %d, want 3", gotResult.Rounds)
+	}
+	// Each player's speed in every round they typed to its end: the winner
+	// (20 characters a round, on a phone) in all three, the first out
+	// (nothing typed) in the first.
+	win, last := gotResult.Placements[0], gotResult.Placements[4]
+	if !win.Touch || last.Touch || len(win.Rounds) != 3 || len(last.Rounds) != 1 {
+		t.Fatalf("winner: touch %v, %d rounds; last: touch %v, %d rounds", win.Touch, len(win.Rounds), last.Touch, len(last.Rounds))
+	}
+	for i, r := range win.Rounds {
+		if r.Round != i+1 || r.Correct != 20 || r.Accuracy != 10000 || r.Flagged {
+			t.Errorf("winner's round %d = %+v", i+1, r)
+		}
+	}
+	if r := last.Rounds[0]; r.Round != 1 || r.Correct != 0 || r.WPM != 0 {
+		t.Errorf("last player's round = %+v", r)
 	}
 	select {
 	case <-room.done:
