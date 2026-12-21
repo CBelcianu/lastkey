@@ -15,6 +15,7 @@ type attempt struct {
 	input      []byte
 	correct    int // length of the correctly typed prefix
 	errors     int // wrong characters typed, including ones later fixed
+	typed      int // characters typed, not counting backspaces
 	finished   bool
 	finishedAt time.Duration // since typing opened
 }
@@ -47,6 +48,7 @@ func (a *attempt) typeKeys(text []byte, keys []protocol.Key, at time.Duration) (
 			continue
 		}
 		a.input = append(a.input, k.Char)
+		a.typed++
 		if k.Char != text[i] {
 			a.errors++
 		} else if a.correct == i {
@@ -72,6 +74,16 @@ func (a *attempt) wpm(sinceStart, round time.Duration) uint16 {
 		return 0
 	}
 	return uint16(float64(a.correct) / 5 / elapsed.Minutes())
+}
+
+// accuracy is the share of typed characters that were right where they
+// were typed, in hundredths of a percent; backspaces don't count. With
+// nothing typed it is 0.
+func (a *attempt) accuracy() uint16 {
+	if a.typed == 0 {
+		return 0
+	}
+	return uint16((a.typed - a.errors) * 10000 / a.typed)
 }
 
 // beats reports whether a ranks above b: more correct characters, then the

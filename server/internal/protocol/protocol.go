@@ -31,6 +31,8 @@ const (
 	SError        byte = 0x87 // Error
 	SPong         byte = 0x88 // Pong
 	SDisqualified byte = 0x89 // Disqualified
+	SPractice     byte = 0x8A // Practice
+	SPracticeEnd  byte = 0x8B // PracticeEnd
 )
 
 // Join modes.
@@ -38,6 +40,10 @@ const (
 	ModeQuick  byte = 0
 	ModeCreate byte = 1
 	ModeJoin   byte = 2
+
+	// ModePractice starts a solo timed run, of Join.Seconds, scored by the
+	// server. Only signed-in players practice on the server.
+	ModePractice byte = 3
 )
 
 // Backspace is the Char of a key that deletes the previous character.
@@ -65,21 +71,23 @@ func payload(frame []byte, typ byte) *reader {
 // ---------------------------------------------------------------------------
 // Client -> server
 
-// Join asks to enter a room.
-// Layout: [u8 mode][str8 name][str8 code][u8 flags], flags: JoinTouch.
-// Clients from before flags existed leave the flags byte out.
+// Join asks to enter a room, or to start a practice run.
+// Layout: [u8 mode][str8 name][str8 code][u8 flags][u8 seconds],
+// flags: JoinTouch. Clients from before flags or seconds existed leave the
+// trailing bytes out.
 type Join struct {
-	Mode  byte // ModeQuick, ModeCreate or ModeJoin
-	Name  string
-	Code  string // room code, for ModeJoin
-	Touch bool   // the player types on a touch screen's keyboard
+	Mode    byte // ModeQuick, ModeCreate, ModeJoin or ModePractice
+	Name    string
+	Code    string // room code, for ModeJoin
+	Touch   bool   // the player types on a touch screen's keyboard
+	Seconds uint8  // the run's length, for ModePractice
 }
 
 // Join flags.
 const JoinTouch = 1 << 0
 
 func (m Join) Encode() []byte {
-	w := newWriter(CJoin, 4+len(m.Name)+len(m.Code))
+	w := newWriter(CJoin, 5+len(m.Name)+len(m.Code))
 	w.u8(m.Mode)
 	w.str8(m.Name)
 	w.str8(m.Code)
@@ -88,6 +96,7 @@ func (m Join) Encode() []byte {
 		f |= JoinTouch
 	}
 	w.u8(f)
+	w.u8(m.Seconds)
 	return w.b
 }
 
@@ -96,6 +105,9 @@ func DecodeJoin(frame []byte) (Join, bool) {
 	m := Join{Mode: r.u8(), Name: r.str8(), Code: r.str8()}
 	if r.more() {
 		m.Touch = r.u8()&JoinTouch != 0
+	}
+	if r.more() {
+		m.Seconds = r.u8()
 	}
 	return m, r.ok()
 }
@@ -420,4 +432,49 @@ func (m Disqualified) Encode() []byte { return []byte{SDisqualified, uint8(m)} }
 func DecodeDisqualified(frame []byte) (Disqualified, bool) {
 	r := payload(frame, SDisqualified)
 	return Disqualified(r.u8()), r.ok()
+}
+
+// Practice starts a practice run on text. Its clock starts with the first
+// key the server receives. Layout: [u8 seconds][str16 text].
+type Practice struct {
+	Seconds uint8
+	Text    string
+}
+
+func (m Practice) Encode() []byte {
+	w := newWriter(SPractice, 4+len(m.Text))
+	w.u8(m.Seconds)
+	w.str16(m.Text)
+	return w.b
+}
+
+func DecodePractice(frame []byte) (Practice, bool) {
+	r := payload(frame, SPractice)
+	m := Practice{Seconds: r.u8(), Text: r.str16()}
+	return m, r.ok()
+}
+
+// PracticeEnd is a finished practice run's score. A run the anti-cheat
+// disqualifies ends with Disqualified instead.
+// Layout: [u16 wpm][u16 accuracy][u16 correct][u16 typed].
+type PracticeEnd struct {
+	WPM      uint16
+	Accuracy uint16 // correct keystrokes per 10,000 typed
+	Correct  uint16 // length of the correctly typed prefix
+	Typed    uint16 // characters typed, not counting backspaces
+}
+
+func (m PracticeEnd) Encode() []byte {
+	w := newWriter(SPracticeEnd, 8)
+	w.u16(m.WPM)
+	w.u16(m.Accuracy)
+	w.u16(m.Correct)
+	w.u16(m.Typed)
+	return w.b
+}
+
+func DecodePracticeEnd(frame []byte) (PracticeEnd, bool) {
+	r := payload(frame, SPracticeEnd)
+	m := PracticeEnd{WPM: r.u16(), Accuracy: r.u16(), Correct: r.u16(), Typed: r.u16()}
+	return m, r.ok()
 }

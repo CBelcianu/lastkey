@@ -33,6 +33,21 @@ func TestAttemptCountsOnlyTheCorrectPrefix(t *testing.T) {
 	}
 }
 
+// Accuracy counts each typed character once, right or wrong where it was
+// typed, and ignores backspaces; fixing a typo doesn't undo it.
+func TestAttemptAccuracy(t *testing.T) {
+	text := []byte("hello world")
+	var a attempt
+	a.reset(len(text))
+	if got := a.accuracy(); got != 0 {
+		t.Errorf("accuracy with nothing typed = %d, want 0", got)
+	}
+	a.typeKeys(text, keysOf("hexlo\b\b\bllo"), time.Second) // 8 typed, 1 wrong
+	if got := a.accuracy(); got != 8750 {
+		t.Errorf("accuracy = %d, want 8750", got)
+	}
+}
+
 func TestAttemptFinishesOnTheLastCorrectCharacter(t *testing.T) {
 	text := []byte("ab")
 	var a attempt

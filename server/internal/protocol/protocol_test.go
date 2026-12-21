@@ -43,14 +43,17 @@ func TestMessagesRoundTrip(t *testing.T) {
 	roundTrip(t, Error("room not found"), DecodeError)
 	roundTrip(t, Pong(42), DecodePong)
 	roundTrip(t, Disqualified(2), DecodeDisqualified)
+	roundTrip(t, Practice{Seconds: 30, Text: "the quick fox"}, DecodePractice)
+	roundTrip(t, PracticeEnd{WPM: 97, Accuracy: 9650, Correct: 245, Typed: 260}, DecodePracticeEnd)
 }
 
-// Join's flags byte is optional, so it is tested apart from the other
-// messages: a Join without it is valid, not truncated.
+// Join's flags and seconds bytes are optional, so it is tested apart from
+// the other messages: a Join without them is valid, not truncated.
 func TestJoinRoundTripAndOlderClients(t *testing.T) {
 	for _, m := range []Join{
 		{Mode: ModeJoin, Name: "ada", Code: "ABCDE"},
 		{Mode: ModeQuick, Name: "bob", Touch: true},
+		{Mode: ModePractice, Seconds: 60, Touch: true},
 	} {
 		got, ok := DecodeJoin(m.Encode())
 		if !ok || got != m {
@@ -62,6 +65,10 @@ func TestJoinRoundTripAndOlderClients(t *testing.T) {
 	old := []byte{CJoin, ModeJoin, 1, 'a', 2, 'X', 'Y'}
 	if got, ok := DecodeJoin(old); !ok || got != (Join{Mode: ModeJoin, Name: "a", Code: "XY"}) {
 		t.Errorf("join without flags = %+v, %v", got, ok)
+	}
+	// A client from before the seconds byte.
+	if got, ok := DecodeJoin(append(old, JoinTouch)); !ok || got != (Join{Mode: ModeJoin, Name: "a", Code: "XY", Touch: true}) {
+		t.Errorf("join without seconds = %+v, %v", got, ok)
 	}
 	// Anything shorter than mode, name and code is truncated.
 	for n := 1; n < len(old); n++ {
@@ -79,9 +86,15 @@ func TestWireLayout(t *testing.T) {
 		want []byte
 	}{
 		{"join", Join{Mode: ModeQuick, Name: "ab", Code: ""}.Encode(),
-			[]byte{CJoin, 0, 2, 'a', 'b', 0, 0}},
+			[]byte{CJoin, 0, 2, 'a', 'b', 0, 0, 0}},
 		{"join on a touch screen", Join{Mode: ModeJoin, Name: "a", Code: "B", Touch: true}.Encode(),
-			[]byte{CJoin, 2, 1, 'a', 1, 'B', 1}},
+			[]byte{CJoin, 2, 1, 'a', 1, 'B', 1, 0}},
+		{"practice join", Join{Mode: ModePractice, Seconds: 30}.Encode(),
+			[]byte{CJoin, 3, 0, 0, 0, 30}},
+		{"practice", Practice{Seconds: 15, Text: "ab"}.Encode(),
+			[]byte{SPractice, 15, 2, 0, 'a', 'b'}},
+		{"practice end", PracticeEnd{WPM: 0x0102, Accuracy: 0x2710, Correct: 0x0304, Typed: 0x0506}.Encode(),
+			[]byte{SPracticeEnd, 0x02, 0x01, 0x10, 0x27, 0x04, 0x03, 0x06, 0x05}},
 		{"keys", Keys{{DtMs: 0x0102, Char: 'x'}}.Encode(),
 			[]byte{CKeys, 1, 0x02, 0x01, 'x'}},
 		{"progress", Progress{Round: 3, Elapsed: 0x0104 * time.Millisecond, Players: []PlayerProgress{{9, 0x0201, 0x0050}}}.Encode(),

@@ -125,3 +125,42 @@ func TestJoiningInAnotherTabClosesTheFirstWithAReason(t *testing.T) {
 		t.Fatalf("first tab closed with %v, want code %d and a reason", err, protocol.CloseKicked)
 	}
 }
+
+func TestSignedInPlayersPracticeOnTheServer(t *testing.T) {
+	url := newTestServer(t)
+	ada := dial(t, url, "7:ada")
+	send(t, ada, protocol.Join{Mode: protocol.ModePractice, Seconds: 30}.Encode())
+	frame, err := next(t, ada, protocol.SPractice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := protocol.DecodePractice(frame)
+	if first.Seconds != 30 || first.Text == "" {
+		t.Fatalf("practice = %d s, %q", first.Seconds, first.Text)
+	}
+	send(t, ada, protocol.Keys{{Char: first.Text[0]}}.Encode())
+	send(t, ada, protocol.Ping(9).Encode())
+	if _, err := next(t, ada, protocol.SPong); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restarting is joining again: a new run, on new text.
+	send(t, ada, protocol.Join{Mode: protocol.ModePractice, Seconds: 15}.Encode())
+	frame, err = next(t, ada, protocol.SPractice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := protocol.DecodePractice(frame); again.Seconds != 15 || again.Text == first.Text {
+		t.Errorf("restarted practice = %d s, same text: %v", again.Seconds, again.Text == first.Text)
+	}
+
+	guest := dial(t, url, "")
+	send(t, guest, protocol.Join{Mode: protocol.ModePractice, Seconds: 15}.Encode())
+	frame, err = next(t, guest, protocol.SError)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := protocol.DecodeError(frame); string(msg) != game.ErrPracticeSignedIn.Error() {
+		t.Errorf("guest practice error = %q", msg)
+	}
+}

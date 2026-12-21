@@ -31,7 +31,7 @@ type Hub struct {
 
 type seat struct {
 	c    *Client
-	room *Room // nil while c is still joining
+	play Play // nil while c is still joining
 }
 
 func NewHub(cfg Config) *Hub {
@@ -65,25 +65,39 @@ const quickJoinAttempts = 5
 // newest join wins, so a reloaded tab is never locked out by a connection
 // the server hasn't yet noticed is dead.
 func (h *Hub) Join(c *Client, mode byte, who Entrant, code string) (*Room, error) {
-	h.claimSeat(c)
-	room, err := h.join(c, mode, who, code)
-	if err != nil {
-		h.freeSeat(c)
-		return nil, err
-	}
-	if !h.takeSeat(c, room) {
-		// The account joined again on another connection meanwhile.
-		room.Leave(c)
-		return nil, ErrPlayingElsewhere
-	}
-	return room, nil
+	return seated(h, c, func() (*Room, error) { return h.join(c, mode, who, code) })
 }
 
-// Leave takes c out of room (if not nil) and frees its account to play
-// elsewhere. Call it when the connection closes.
-func (h *Hub) Leave(c *Client, room *Room) {
-	if room != nil {
-		room.Leave(c)
+// Practice starts a solo practice run of the given length for c, a
+// signed-in player, who then practices instead of playing in any room.
+// Lengths are PracticeLengths.
+func (h *Hub) Practice(c *Client, seconds int) (Play, error) {
+	return seated(h, c, func() (Play, error) { return newPractice(&h.cfg, c, seconds) })
+}
+
+// seated runs join with c holding its account's seat, so that the account
+// plays one game or practice at a time.
+func seated[P Play](h *Hub, c *Client, join func() (P, error)) (P, error) {
+	var none P
+	h.claimSeat(c)
+	play, err := join()
+	if err != nil {
+		h.freeSeat(c)
+		return none, err
+	}
+	if !h.takeSeat(c, play) {
+		// The account joined again on another connection meanwhile.
+		play.Leave(c)
+		return none, ErrPlayingElsewhere
+	}
+	return play, nil
+}
+
+// Leave takes c out of what it plays (if not nil) and frees its account to
+// play elsewhere. Call it when the connection closes.
+func (h *Hub) Leave(c *Client, play Play) {
+	if play != nil {
+		play.Leave(c)
 	}
 	h.freeSeat(c)
 }
@@ -100,8 +114,8 @@ func (h *Hub) claimSeat(c *Client) {
 	h.seats[c.UserID] = seat{c: c}
 	h.mu.Unlock()
 	if old.c != nil && old.c != c {
-		if old.room != nil {
-			old.room.Leave(old.c)
+		if old.play != nil {
+			old.play.Leave(old.c)
 		}
 		old.c.Kick(ErrPlayingElsewhere.Error())
 	}
@@ -109,7 +123,7 @@ func (h *Hub) claimSeat(c *Client) {
 
 // takeSeat records c's room, unless another connection has claimed the
 // account since c did.
-func (h *Hub) takeSeat(c *Client, room *Room) bool {
+func (h *Hub) takeSeat(c *Client, play Play) bool {
 	if c.UserID == 0 {
 		return true
 	}
@@ -118,7 +132,7 @@ func (h *Hub) takeSeat(c *Client, room *Room) bool {
 	if h.seats[c.UserID].c != c {
 		return false
 	}
-	h.seats[c.UserID] = seat{c: c, room: room}
+	h.seats[c.UserID] = seat{c: c, play: play}
 	return true
 }
 

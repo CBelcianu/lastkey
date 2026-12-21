@@ -66,8 +66,8 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	defer c.Close()
 	go writeLoop(ctx, conn, c)
 
-	var room *game.Room
-	defer func() { s.Hub.Leave(c, room) }()
+	var play game.Play // the room or practice run c is in, if any
+	defer func() { s.Hub.Leave(c, play) }()
 
 	for {
 		typ, data, err := conn.Read(ctx)
@@ -84,14 +84,11 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if room != nil {
-				room.Leave(c)
-				room = nil
+			if play != nil {
+				play.Leave(c)
+				play = nil
 			}
-			who := s.entrant(ctx, c, username, m.Name)
-			who.Touch = m.Touch
-			room, err = s.Hub.Join(c, m.Mode, who, strings.ToUpper(m.Code))
-			if err != nil {
+			if play, err = s.join(ctx, c, username, m); err != nil {
 				c.Send(protocol.Error(err.Error()).Encode())
 			}
 
@@ -100,13 +97,13 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return // malformed: drop the connection
 			}
-			if room != nil && len(keys) > 0 {
-				room.Keys(c, keys)
+			if play != nil && len(keys) > 0 {
+				play.Keys(c, keys)
 			}
 
 		case protocol.CStart:
-			if room != nil {
-				room.Start(c)
+			if play != nil {
+				play.Start(c)
 			}
 
 		case protocol.CPing:
@@ -114,8 +111,8 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if room != nil {
-				room.Ping(c, uint32(nonce)) // round-trips through the room loop, so it measures room latency
+			if play != nil {
+				play.Ping(c, uint32(nonce)) // round-trips through a room's loop, so it measures room latency
 			} else {
 				c.Send(protocol.Pong(nonce).Encode())
 			}
@@ -124,6 +121,21 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// join starts what m asks for: a practice run, or a place in a room. The
+// result is nil on an error, never a nil room in a non-nil Play.
+func (s *Server) join(ctx context.Context, c *game.Client, username string, m protocol.Join) (game.Play, error) {
+	if m.Mode == protocol.ModePractice {
+		return s.Hub.Practice(c, int(m.Seconds))
+	}
+	who := s.entrant(ctx, c, username, m.Name)
+	who.Touch = m.Touch
+	room, err := s.Hub.Join(c, m.Mode, who, strings.ToUpper(m.Code))
+	if err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 // entrant is how c shows in a room: a signed-in player under their
