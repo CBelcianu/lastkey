@@ -11,8 +11,8 @@
   import * as P from './protocol'
   import TypingText from './TypingText.svelte'
   import { randomWords } from './words'
+  import { practiceLengths } from './stats'
 
-  const DURATIONS = [15, 30, 60]
   const CHUNK = 100 // words added at a time in a guest's run; more are appended as you near the end
 
   function load(key: string, fallback: string) {
@@ -80,6 +80,14 @@
   $effect(() => {
     if (server) untrack(() => game.startPractice(seconds))
     return () => game.dropConnection() // leaving the screen drops the run
+  })
+
+  // The lengths on offer come from the server. Until they do, or if they
+  // can't, the length last used is the only one shown.
+  let lengths = $state<number[]>([])
+  practiceLengths().then((offered) => {
+    lengths = offered
+    if (offered.length && !offered.includes(seconds)) reset(offered[0]) // no longer offered
   })
 
   function reset(newSeconds = seconds) {
@@ -153,7 +161,7 @@
 <section>
   <div class="bar">
     <div class="durations" role="group" aria-label="Test length">
-      {#each DURATIONS as d}
+      {#each lengths.length ? lengths : [seconds] as d}
         <button class:active={d === seconds} onclick={(e) => (reset(d), e.currentTarget.blur())}>{d}s</button>
       {/each}
     </div>

@@ -6,6 +6,7 @@
   import RatingChange from './RatingChange.svelte'
   import UsernameForm from './UsernameForm.svelte'
   import DeleteAccount from './DeleteAccount.svelte'
+  import ProfileSpeed from './ProfileSpeed.svelte'
 
   let { username }: { username: string } = $props()
 
@@ -58,6 +59,8 @@
           <p class="muted small">A "?" marks a rating that is still settling.</p>
         {/if}
       {/if}
+
+      {#if p.stats?.length}<ProfileSpeed stats={p.stats} />{/if}
 
       <h3>Recent games</h3>
       {#if p.recentGames.length === 0}

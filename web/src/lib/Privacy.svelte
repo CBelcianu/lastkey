@@ -38,8 +38,8 @@
     </li>
   </ul>
   <p>
-    Your username, ratings and game history are public: they appear in lobbies, on the leaderboard, on your profile and on
-    game pages.
+    Your username, ratings, speeds and game history are public: they appear in lobbies, on the leaderboard, on your profile
+    and on game pages.
   </p>
 
   <h3>Cookies and browser storage</h3>
