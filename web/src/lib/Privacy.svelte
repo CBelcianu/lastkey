@@ -66,7 +66,10 @@
     <li>Neon hosts the database, in the European Union.</li>
     <li>Google handles sign-in. What Google keeps about your sign-ins is covered by Google's own privacy policy.</li>
   </ul>
-  <p>The game server does not log IP addresses. Nothing is sold or shared for advertising.</p>
+  <p>
+    The game server does not log IP addresses. To stop floods, it counts recent requests and open connections per address,
+    in memory only, and forgets an address a few minutes after it goes quiet. Nothing is sold or shared for advertising.
+  </p>
 
   <h3>How long</h3>
   <p>
