@@ -11,7 +11,7 @@ Hosting context (Neon Postgres, Google sign-in, secrets) is in
 ## Goals
 
 - Players can sign in with Google, pick a public username, and get a rating.
-- **Ratings are per game mode** (battle royale today; 1v1 and others later).
+- **Ratings are per game mode** (battle royale and 1v1; others later).
 - The rating system is **closed for modification, open for extension**:
   adding a game mode adds code for that mode and changes nothing in the
   results pipeline, storage, API or leaderboards.
@@ -71,8 +71,8 @@ How the principles show up:
 
 ### Concepts
 
-- A **mode** is a kind of game: `royale` (battle royale) today, `duel` (1v1)
-  later. Its ID is a short, stable string stored in the database; never rename
+- A **mode** is a kind of game: `royale` (battle royale) or `duel`
+  (1v1). Its ID is a short, stable string stored in the database; never rename
   one.
 - A **rating model** is the math that turns a game's result into new ratings.
   Several modes may share a model.
@@ -122,6 +122,8 @@ type Mode struct {
     Name            string // "Battle royale", for the UI
     Model           Model
     MinRatedPlayers int    // a game needs this many signed-in players to be rated
+    MaxRepeats      int    // rated games a day among the same players; 0: no limit
+    Order           int    // where the mode is listed
 }
 
 func Register(m Mode)            // called from the mode's init()
@@ -134,18 +136,27 @@ The `results` module (recording, leaderboards, profiles) and the API only use
 `provisional`, `games`, `wins`). They contain no mode names and no rating
 math.
 
-### Adding a game mode later (for example 1v1)
+### Adding a game mode
 
-1. Implement the game itself: a room type that ends with an ordered result.
-2. Add `rating/modes/duel.go` with one `rating.Register(rating.Mode{...})`.
-   Reuse the OpenSkill model, or add a new `Model` (Glicko-2 is a common
-   choice for 1v1) in its own file.
-3. Add the mode's name to the client's mode picker.
+1. Describe the game: a `game.Config` like `DuelConfig`, passed to `NewHub` in
+   `cmd/gamenode`. Rules a config can't express yet go in `game.Room`; it must
+   end with an ordered result.
+2. Add a file in `rating/modes` with one `rating.Register(rating.Mode{...})`.
+   Reuse the OpenSkill model, or add a new `Model` in its own file.
+3. Add the mode to the client's menu (`Menu.svelte`).
 
 No changes to `results`, the database schema, the API handlers or the
 leaderboard. The new mode's ratings start empty; existing ratings are
 untouched. A test (below) guards this: it registers a fake mode and runs a
 game through the whole pipeline.
+
+### 1v1
+
+Two players, first to win two rounds. Quick play pairs the first two players
+waiting and starts at once. A round is won as in battle royale: more correct
+characters, then the earlier finish, then fewer typos (and in an exact tie,
+whoever joined first). Leaving or being disqualified loses the match. It uses
+the OpenSkill model, which covers two players, with its own ratings.
 
 ### The first model: OpenSkill (Plackett-Luce)
 
@@ -179,6 +190,7 @@ the stored state.
 | Quick play with at least `MinRatedPlayers` (2) signed-in players | Yes |
 | Private rooms | **No.** Friends could otherwise trade wins to farm rating. |
 | Fewer than 2 signed-in players | No |
+| 1v1 between two players who already have 5 rated matches with each other in the last 24 hours | **No** (it is saved). Two accounts can meet on purpose at quiet times and trade wins. |
 | The database is unavailable | No; the game runs as normal |
 
 Within a rated game:

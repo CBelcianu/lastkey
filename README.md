@@ -1,7 +1,8 @@
 # LastKey
 
-A battle-royale typing game: everyone types the same text, the slowest are
-eliminated after each round, and the last typist standing wins.
+A typing game against other people: everyone types the same text. In battle
+royale the slowest are eliminated after each round, until one typist is left;
+in 1v1 the first to win two rounds wins.
 
 Built for performance first: an in-memory Go game node with a binary
 WebSocket protocol, and a small Svelte client.
