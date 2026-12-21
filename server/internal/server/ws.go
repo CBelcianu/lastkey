@@ -31,6 +31,9 @@ type Server struct {
 	// Rating gives a signed-in player's rating in a mode, to show in the
 	// lobby: 0 shows none. It must return by ctx's deadline. Nil: no ratings.
 	Rating func(ctx context.Context, userID int64, mode string) (display int, provisional bool)
+
+	// Limits bounds connections and joins per IP address. Nil: no limits.
+	Limits *Limits
 }
 
 // HandleWS upgrades the request and runs the connection until it closes.
@@ -40,16 +43,21 @@ type Server struct {
 // Signed-in players are identified from the request's session cookie once,
 // before the upgrade, and play under their username.
 func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
+	addr := callerAddr(r)
+	disconnect, ok := s.Limits.connect(addr)
+	if !ok {
+		s.refuse(w, r, msgTooManyConnections)
+		return
+	}
+	defer disconnect()
+
 	c := game.NewClient()
 	var username string
 	if s.Identify != nil {
 		c.UserID, username = s.Identify(r)
 	}
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns:  s.OriginPatterns,
-		CompressionMode: websocket.CompressionDisabled, // frames are tiny; compression costs CPU and memory
-	})
+	conn, err := s.accept(w, r)
 	if err != nil {
 		return
 	}
@@ -88,6 +96,10 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				play.Leave(c)
 				play = nil
 			}
+			if !s.Limits.join(addr) {
+				c.Send(protocol.Error(msgTooManyJoins).Encode())
+				continue
+			}
 			if play, err = s.join(ctx, c, username, m); err != nil {
 				c.Send(protocol.Error(err.Error()).Encode())
 			}
@@ -120,6 +132,21 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 		default:
 			return
 		}
+	}
+}
+
+func (s *Server) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	return websocket.Accept(w, r, &websocket.AcceptOptions{
+		OriginPatterns:  s.OriginPatterns,
+		CompressionMode: websocket.CompressionDisabled, // frames are tiny; compression costs CPU and memory
+	})
+}
+
+// refuse turns a connection away with a reason the player sees. Browsers
+// hide why a WebSocket request failed, so it has to be accepted first.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, reason string) {
+	if conn, err := s.accept(w, r); err == nil {
+		conn.Close(websocket.StatusCode(protocol.CloseKicked), reason)
 	}
 }
 

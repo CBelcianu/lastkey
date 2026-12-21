@@ -275,8 +275,11 @@ In Google Cloud Console, in a project for LastKey:
 - **Restarts drop live games.** A deploy restarts the process and ends every
   match in progress. Later: graceful shutdown (stop starting new games, wait
   for current ones to finish, with a time limit).
-- **No rate limit on connections or joins.** Add a per-IP limit (in the game
-  node or Caddy) before sharing the link widely.
+- **Done: limits per IP address** on connections, requests and joins, in the
+  game node (`server/internal/server/limits.go`). They rely on Caddy being
+  the only way in and writing the player's address in `X-Forwarded-For`.
+  Another proxy in front (a CDN, a load balancer) would make everyone share
+  its address, so Caddy's `trusted_proxies` must be set along with it.
 - **Logging and alerts.** Only stdout logs via journald and `/metrics` exist
   today. Decide whether to scrape `/metrics` (it should stay private, like
   pprof) and alert on the Droplet being down.

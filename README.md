@@ -142,6 +142,22 @@ their profile. For guests it runs entirely in the browser.
   to a bounded queue that never blocks; a background worker saves it and
   updates ratings, retrying while the database wakes up.
 
+## Limits per IP address
+
+Many players can share one address (a school, an office, a mobile network),
+so these only stop floods (`server/internal/server/limits.go`):
+
+| Per address | Limit | Over it |
+|---|---|---|
+| Open game connections | 50 | refused, with the reason shown |
+| Requests to `/ws`, `/api/` and `/auth/` | 20/s, bursts of 200 | HTTP 429 |
+| Joins (rooms, lobbies, practice runs) | 5/s, bursts of 60 | an error message |
+
+An IPv6 /64 counts as one address. Programs on the server itself, such as the
+load generator, aren't limited; run it there, not across the network.
+Refusals are counted on `/metrics` (`lastkey_limited_total`). Addresses are
+kept in memory only and never logged.
+
 ## Anti-cheat
 
 Each keystroke carries the gap since the previous one, measured by the

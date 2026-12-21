@@ -43,7 +43,8 @@ func main() {
 	cfg.RoundDuration = *roundLen
 	hub := game.NewHub(cfg)
 
-	srv := &server.Server{Hub: hub, OriginPatterns: splitList(*origins)}
+	limits := server.NewLimits(server.DefaultLimits())
+	srv := &server.Server{Hub: hub, OriginPatterns: splitList(*origins), Limits: limits}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", srv.HandleWS)
@@ -93,6 +94,7 @@ func main() {
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		game.GlobalStats().WriteText(w)
+		limits.WriteMetrics(w)
 		if rec != nil {
 			rec.WriteMetrics(w)
 		}
@@ -114,7 +116,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("game node listening on %s", ln.Addr())
-	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	httpSrv := &http.Server{Handler: limits.Handler(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
