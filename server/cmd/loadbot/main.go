@@ -34,6 +34,7 @@ var (
 	errRate    = flag.Float64("err", 0.03, "chance per character of a typo that is then corrected")
 	batchEvery = flag.Duration("batch", 100*time.Millisecond, "how often a bot sends a key batch")
 	report     = flag.Duration("report", 5*time.Second, "report interval")
+	gameMode   = flag.String("mode", "", "game mode to play, e.g. duel (default: the server's)")
 	cheaters   = flag.Float64("cheaters", 0, "fraction of bots that cheat")
 	cheatMode  = flag.String("cheat", "clock", "how cheaters cheat: metronome (identical key gaps) or clock (type twice as fast as they claim)")
 )
@@ -197,7 +198,7 @@ func (b *bot) humanGap(mean float64) float64 {
 }
 
 func (b *bot) join(ctx context.Context, name string) error {
-	msg := protocol.Join{Mode: protocol.ModeQuick, Name: name}.Encode()
+	msg := protocol.Join{Mode: protocol.ModeQuick, Name: name, Game: *gameMode}.Encode()
 	return b.conn.Write(ctx, websocket.MessageBinary, msg)
 }
 
