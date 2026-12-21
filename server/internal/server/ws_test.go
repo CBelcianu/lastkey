@@ -164,3 +164,11 @@ func TestSignedInPlayersPracticeOnTheServer(t *testing.T) {
 		t.Errorf("guest practice error = %q", msg)
 	}
 }
+
+func TestPracticeLengthsAreServed(t *testing.T) {
+	rr := httptest.NewRecorder()
+	PracticeLengths(rr, httptest.NewRequest("GET", "/api/practice", nil))
+	if got := strings.TrimSpace(rr.Body.String()); got != `{"lengths":[15,30,60]}` {
+		t.Errorf("body = %s", got)
+	}
+}

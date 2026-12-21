@@ -48,6 +48,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", srv.HandleWS)
 
+	mux.HandleFunc("GET /api/practice", server.PracticeLengths)
+
 	// Games are saved and rated only with a database. Without one (not
 	// configured, or unreachable at startup) everything else still works.
 	pool := openDatabase(os.Getenv("DATABASE_URL"))
