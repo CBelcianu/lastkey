@@ -19,7 +19,8 @@
   database or the network beyond the player's own connection.
 
 Designs: [docs/accounts-and-ratings.md](docs/accounts-and-ratings.md),
-[docs/hosting-handoff.md](docs/hosting-handoff.md).
+[docs/hosting-handoff.md](docs/hosting-handoff.md),
+[docs/profile-stats.md](docs/profile-stats.md).
 
 ## Commits
 
