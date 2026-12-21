@@ -44,20 +44,25 @@ export class Game {
   standings = $state<{ name: string; signedIn: boolean; touch: boolean }[]>([])
   gameId = $state('') // the finished game, for looking up its saved result
   rtt = $state<number | null>(null)
-  disqualified = $state('') // reason, if the server disqualified you this game
+  disqualified = $state('') // reason, if the server disqualified you this game or practice run
+
+  /** A practice run the server scores, for signed-in players: its text,
+   *  empty until it arrives, and its score once it ends. */
+  practiceText = $state('')
+  practiceEnd = $state<P.PracticeEnd | null>(null)
 
   me = $derived(this.players.find((p) => p.id === this.you))
   isHost = $derived(this.host === this.you)
   isQuick = $derived(this.host === NO_HOST)
 
   private ws: WebSocket | null = null
-  private lastJoin: [number, string, string] = [P.Mode.Quick, '', '']
+  private lastJoin: [mode: number, name: string, code: string, seconds: number] = [P.Mode.Quick, '', '', 0]
   private keys: number[] = []
   private lastKeyAt = 0
   private timers: number[] = []
 
   join(mode: number, name: string, code = '') {
-    this.lastJoin = [mode, name, code]
+    this.lastJoin = [mode, name, code, 0]
     this.error = ''
     this.phase = 'joining'
     if (this.ws?.readyState === WebSocket.OPEN) {
@@ -82,6 +87,32 @@ export class Game {
   practice() {
     this.error = ''
     this.phase = 'practice'
+  }
+
+  /** Starts a practice run of seconds that the server scores, or starts a
+   *  new one in place of the last: the server picks new text. */
+  startPractice(seconds: number) {
+    this.error = ''
+    this.disqualified = ''
+    this.practiceText = ''
+    this.practiceEnd = null
+    this.keys = []
+    this.lastKeyAt = 0
+    this.lastJoin = [P.Mode.Practice, '', '', seconds]
+    if (this.ws?.readyState === WebSocket.OPEN) this.sendJoin()
+    else if (!this.ws) this.connect() // else it's connecting, and joins once open
+  }
+
+  /** Sends a key typed in a server practice run: a character code or
+   *  P.BACKSPACE. */
+  practiceKey(code: number) {
+    if (this.practiceText && !this.practiceEnd) this.queueKey(code)
+  }
+
+  /** Sends a practice run's last keys at once when its time is up, so they
+   *  reach the server before the run ends there. */
+  endPractice() {
+    this.flushKeys()
   }
 
   start() {
@@ -175,8 +206,8 @@ export class Game {
   /** Joins as lastJoin. Players on a touch screen (a phone or tablet,
    *  whose main pointer is a finger) are marked so for everyone. */
   private sendJoin() {
-    const [mode, name, code] = this.lastJoin
-    this.send(P.encodeJoin(mode, name, code, matchMedia('(pointer: coarse)').matches))
+    const [mode, name, code, seconds] = this.lastJoin
+    this.send(P.encodeJoin(mode, name, code, matchMedia('(pointer: coarse)').matches, seconds))
   }
 
   private send(b: Uint8Array) {
@@ -275,6 +306,14 @@ export class Game {
       case P.S.Disqualified:
         this.disqualified = P.DisqualifyReason[m.reason] ?? 'suspected cheating'
         this.keys = []
+        break
+
+      case P.S.Practice:
+        this.practiceText = m.text
+        break
+
+      case P.S.PracticeEnd:
+        this.practiceEnd = { wpm: m.wpm, accuracy: m.accuracy, correct: m.correct, typed: m.typed }
         break
 
       case P.S.Pong:

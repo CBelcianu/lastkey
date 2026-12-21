@@ -1,13 +1,19 @@
 <script lang="ts">
-  // Solo speed test. Runs entirely in the browser: no server connection.
-  // Scoring matches a real match: only the correctly typed prefix counts,
-  // so a typo stops your progress until you backspace it.
+  // Solo speed test. Scoring matches a real match: only the correctly typed
+  // prefix counts, so a typo stops your progress until you backspace it.
+  //
+  // Signed-in players' runs are scored by the server, which picks the text,
+  // so their results can count on their profile. Guests' runs stay in the
+  // browser. Either way the screen counts as you type, for the live numbers.
+  import { untrack } from 'svelte'
+  import { account } from './account.svelte'
   import { game } from './game.svelte'
+  import * as P from './protocol'
   import TypingText from './TypingText.svelte'
   import { randomWords } from './words'
 
   const DURATIONS = [15, 30, 60]
-  const CHUNK = 100 // words added at a time; more are appended as you near the end
+  const CHUNK = 100 // words added at a time in a guest's run; more are appended as you near the end
 
   function load(key: string, fallback: string) {
     try {
@@ -24,9 +30,11 @@
     }
   }
 
+  const server = account.signedIn // decided once: a run doesn't switch midway
+
   const initialSeconds = Number(load('practice.seconds', '30')) || 30
   let seconds = $state(initialSeconds)
-  let text = $state(randomWords(CHUNK))
+  let localText = $state(server ? '' : randomWords(CHUNK))
   let input = $state('')
   let startedAt = $state(0)
   let now = $state(0)
@@ -36,6 +44,7 @@
   let best = $state(Number(load(`practice.best.${initialSeconds}`, '0')))
   let newBest = $state(false)
 
+  const text = $derived(server ? game.practiceText : localText)
   const elapsed = $derived(startedAt ? Math.min(now - startedAt, seconds * 1000) : 0)
   const remaining = $derived(Math.ceil((seconds * 1000 - elapsed) / 1000))
   const correct = $derived.by(() => {
@@ -45,14 +54,40 @@
   })
   const minutes = $derived(elapsed / 60000)
   const wpm = $derived(minutes > 0 ? Math.round(correct / 5 / minutes) : 0)
-  const raw = $derived(minutes > 0 ? Math.round(keystrokes / 5 / minutes) : 0)
-  const accuracy = $derived(keystrokes ? Math.round((100 * correctKeystrokes) / keystrokes) : 100)
+
+  /** The run's result: the server's score in a server run, else what the
+   *  browser counted. Null while the server is still scoring. */
+  const result = $derived.by(() => {
+    if (!server) {
+      return {
+        wpm,
+        accuracy: keystrokes ? Math.round((100 * correctKeystrokes) / keystrokes) : 100,
+        raw: minutes > 0 ? Math.round(keystrokes / 5 / minutes) : 0,
+        correct,
+      }
+    }
+    const end = game.practiceEnd
+    if (!end) return null
+    return {
+      wpm: end.wpm,
+      accuracy: Math.round(end.accuracy / 100),
+      raw: Math.round(end.typed / 5 / (seconds / 60)),
+      correct: end.correct,
+    }
+  })
+  const notCounted = $derived(server ? game.disqualified : '')
+
+  $effect(() => {
+    if (server) untrack(() => game.startPractice(seconds))
+    return () => game.dropConnection() // leaving the screen drops the run
+  })
 
   function reset(newSeconds = seconds) {
     seconds = newSeconds
     save('practice.seconds', String(seconds))
     best = Number(load(`practice.best.${seconds}`, '0'))
-    text = randomWords(CHUNK)
+    if (server) game.startPractice(seconds)
+    else localText = randomWords(CHUNK)
     input = ''
     startedAt = 0
     now = 0
@@ -62,20 +97,27 @@
     newBest = false
   }
 
-  function finish() {
-    done = true
-    if (wpm > best) {
-      best = wpm
-      newBest = true
-      save(`practice.best.${seconds}`, String(wpm))
-    }
-  }
+  // A best counts once the run is scored, and not if it was disqualified.
+  $effect(() => {
+    if (!done || !result || notCounted) return
+    const score = result.wpm
+    untrack(() => {
+      if (score > best) {
+        best = score
+        newBest = true
+        save(`practice.best.${seconds}`, String(score))
+      }
+    })
+  })
 
   $effect(() => {
     if (!startedAt || done) return
     const id = setInterval(() => {
       now = performance.now()
-      if (now - startedAt >= seconds * 1000) finish()
+      if (now - startedAt >= seconds * 1000) {
+        done = true
+        if (server) game.endPractice()
+      }
     }, 100)
     return () => clearInterval(id)
   })
@@ -90,16 +132,19 @@
   }
 
   function type(ch: string) {
-    if (done) return
+    if (done || input.length >= text.length) return // includes a server run whose text hasn't arrived
     if (!startedAt) startedAt = now = performance.now() // the clock starts on the first key
     keystrokes++
     if (ch === text[input.length]) correctKeystrokes++
     input += ch
-    if (text.length - input.length < 200) text += ' ' + randomWords(CHUNK)
+    if (server) game.practiceKey(ch.charCodeAt(0))
+    else if (text.length - input.length < 200) localText += ' ' + randomWords(CHUNK)
   }
 
   function backspace() {
-    if (!done) input = input.slice(0, -1)
+    if (done || !input) return
+    input = input.slice(0, -1)
+    if (server) game.practiceKey(P.BACKSPACE)
   }
 </script>
 
@@ -121,19 +166,31 @@
     {/if}
   </div>
 
-  {#if done}
+  {#if game.error}
+    <p class="error" role="alert">{game.error}</p>
+  {/if}
+
+  {#if done && notCounted}
+    <div class="results">
+      <p class="notcounted">This run doesn't count: {notCounted}.</p>
+    </div>
+  {:else if done && !result}
+    <div class="results">
+      <p class="muted scoring">Scoring…</p>
+    </div>
+  {:else if done && result}
     <div class="results">
       <div class="big">
         <span class="label muted">wpm</span>
-        <span class="value">{wpm}</span>
+        <span class="value">{result.wpm}</span>
         {#if newBest}<span class="pb">New personal best</span>{:else if best}<span class="muted"
             >Best: {best}</span
           >{/if}
       </div>
       <dl>
-        <div><dt class="muted">accuracy</dt><dd>{accuracy}%</dd></div>
-        <div><dt class="muted">raw</dt><dd>{raw}</dd></div>
-        <div><dt class="muted">characters</dt><dd>{correct}</dd></div>
+        <div><dt class="muted">accuracy</dt><dd>{result.accuracy}%</dd></div>
+        <div><dt class="muted">raw</dt><dd>{result.raw}</dd></div>
+        <div><dt class="muted">characters</dt><dd>{result.correct}</dd></div>
         <div><dt class="muted">test</dt><dd>{seconds}s</dd></div>
       </dl>
     </div>
@@ -211,6 +268,15 @@
     line-height: 1;
     color: var(--accent);
     text-shadow: 4px 4px 0 var(--button);
+  }
+  .scoring,
+  .notcounted {
+    font-size: 1.5rem;
+    text-transform: uppercase;
+    align-self: center;
+  }
+  .notcounted {
+    color: var(--bad);
   }
   .pb {
     color: var(--up);

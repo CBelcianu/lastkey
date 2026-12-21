@@ -13,6 +13,8 @@ export const S = {
   Error: 0x87,
   Pong: 0x88,
   Disqualified: 0x89,
+  Practice: 0x8a,
+  PracticeEnd: 0x8b,
 } as const
 
 /** Why the server disqualified you (anticheat.Reason on the server). */
@@ -20,7 +22,7 @@ export const DisqualifyReason: Record<number, string> = {
   1: 'your keystroke timing did not match real time',
   2: 'your typing rhythm was too regular to be human',
 }
-export const Mode = { Quick: 0, Create: 1, Join: 2 } as const
+export const Mode = { Quick: 0, Create: 1, Join: 2, Practice: 3 } as const
 export const BACKSPACE = 0x08
 export const MAX_KEYS_PER_BATCH = 64
 
@@ -148,6 +150,13 @@ export interface PlayerProgress {
 export interface RoundResult extends PlayerProgress {
   eliminated: boolean
 }
+/** A practice run's score, from the server. */
+export interface PracticeEnd {
+  wpm: number
+  accuracy: number // correct keystrokes per 10,000 typed
+  correct: number // length of the correctly typed prefix
+  typed: number // characters typed, not counting backspaces
+}
 
 /** A message from the server, decoded. Times are in milliseconds. */
 export type ServerMessage =
@@ -160,6 +169,8 @@ export type ServerMessage =
   | { type: typeof S.Error; message: string }
   | { type: typeof S.Pong; nonce: number }
   | { type: typeof S.Disqualified; reason: number }
+  | { type: typeof S.Practice; seconds: number; text: string }
+  | ({ type: typeof S.PracticeEnd } & PracticeEnd)
 
 function lobbyPlayer(r: Reader): LobbyPlayer {
   const id = r.u8()
@@ -209,6 +220,10 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
         return { type, nonce: r.u32() }
       case S.Disqualified:
         return { type, reason: r.u8() }
+      case S.Practice:
+        return { type, seconds: r.u8(), text: r.str16() }
+      case S.PracticeEnd:
+        return { type, wpm: r.u16(), accuracy: r.u16(), correct: r.u16(), typed: r.u16() }
       default:
         return null
     }
@@ -217,12 +232,14 @@ export function decode(buf: ArrayBuffer): ServerMessage | null {
   }
 }
 
-export const encodeJoin = (mode: number, name: string, code: string, touch: boolean) =>
+/** seconds is a practice run's length, for Mode.Practice. */
+export const encodeJoin = (mode: number, name: string, code: string, touch: boolean, seconds = 0) =>
   new Writer(C.Join)
     .u8(mode)
     .str8(name)
     .str8(code)
     .u8(touch ? JOIN_TOUCH : 0)
+    .u8(seconds)
     .bytes()
 
 export const encodeStart = () => new Writer(C.Start).bytes()
