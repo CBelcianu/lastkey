@@ -120,9 +120,9 @@ and `/leaderboard`, `/u/{username}` and `/games/{id}` show the rest. A
 signed-in player is in one game at a time: joining in another tab takes them
 out of the first.
 
-**Practice** is a solo 15/30/60-second speed test that runs entirely in the
-browser, with no server connection. It scores the same way as a match and keeps
-a personal best per test length in the browser.
+**Practice** is a solo 15/30/60-second speed test, scored the same way as a
+match. The server runs it for signed-in players, and adds it to the speeds on
+their profile. For guests it runs entirely in the browser.
 
 ## Performance design
 
