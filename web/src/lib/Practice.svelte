@@ -84,25 +84,22 @@
     if (e.key === 'Tab') {
       e.preventDefault()
       reset()
-      return
-    }
-    if (e.key === 'Escape') {
+    } else if (e.key === 'Escape') {
       game.phase = 'menu'
-      return
     }
-    if (done || e.ctrlKey || e.metaKey || e.altKey) return
-    if (e.key === 'Backspace') {
-      e.preventDefault()
-      input = input.slice(0, -1)
-    } else if (e.key.length === 1 && e.key >= ' ' && e.key <= '~') {
-      e.preventDefault()
-      if (!startedAt) startedAt = now = performance.now() // the clock starts on the first key
-      const i = input.length
-      keystrokes++
-      if (e.key === text[i]) correctKeystrokes++
-      input += e.key
-      if (text.length - input.length < 200) text += ' ' + randomWords(CHUNK)
-    }
+  }
+
+  function type(ch: string) {
+    if (done) return
+    if (!startedAt) startedAt = now = performance.now() // the clock starts on the first key
+    keystrokes++
+    if (ch === text[input.length]) correctKeystrokes++
+    input += ch
+    if (text.length - input.length < 200) text += ' ' + randomWords(CHUNK)
+  }
+
+  function backspace() {
+    if (!done) input = input.slice(0, -1)
   }
 </script>
 
@@ -141,7 +138,7 @@
       </dl>
     </div>
   {:else}
-    <TypingText {text} {input} />
+    <TypingText {text} {input} ontype={type} onbackspace={backspace} />
   {/if}
 
   <div class="actions">
@@ -243,5 +240,10 @@
   .hint {
     margin-left: auto;
     text-transform: uppercase;
+  }
+  @media (pointer: coarse) {
+    .hint {
+      display: none; /* keyboard shortcuts */
+    }
   }
 </style>

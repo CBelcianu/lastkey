@@ -9,20 +9,7 @@
       : Math.max(0, Math.ceil((game.endAt - game.now) / 1000)),
   )
   const spectating = $derived(!game.me?.alive)
-
-  function onkeydown(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return
-    if (e.key === 'Backspace') {
-      e.preventDefault()
-      game.backspace()
-    } else if (e.key.length === 1 && e.key >= ' ' && e.key <= '~') {
-      e.preventDefault() // stops space from scrolling and ' / from opening find-in-page
-      game.typeChar(e.key)
-    }
-  }
 </script>
-
-<svelte:window {onkeydown} />
 
 <section>
   <div class="status">
@@ -54,7 +41,13 @@
     <p class="px banner">You were eliminated. Spectating until the game ends.</p>
   {/if}
 
-  <TypingText text={game.text} input={game.input} dim={game.phase === 'countdown' || spectating} />
+  <TypingText
+    text={game.text}
+    input={game.input}
+    dim={game.phase === 'countdown' || spectating}
+    ontype={(ch) => game.typeChar(ch)}
+    onbackspace={() => game.backspace()}
+  />
 
   {#if game.phase === 'intermission'}
     <div class="round-end">
