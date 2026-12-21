@@ -1,7 +1,6 @@
 # Profile stats: design
 
-Status: **steps 1 to 3 built** (see the build order below). Next: the profile
-section.
+Status: **built.**
 
 Profiles show each player's typing speed: the best and the average, per game
 type and per device. Averages stay cheap however many results a player has,
@@ -33,8 +32,9 @@ totals), "recent form" averages, charts, importing a guest's browser bests.
 | Practice | `practice-15`, `practice-30`, `practice-60` | signed-in practice runs, by length |
 
 A mode that registers for ratings gets stats with no other change. The
-practice lengths are one list in the server; adding a length is one entry,
-and the client reads the list from `/api/modes` like the mode names.
+practice lengths are one list in the server (`game.PracticeLengths`); adding
+a length is one entry, and the client reads the list from `/api/practice`,
+which needs no database.
 
 **Devices.** Two buckets, keyboard and touch screen, from the same join flag
 that shows the phone icon (`JoinTouch`). A player who switches devices has
@@ -153,15 +153,16 @@ The existing pipeline does the work; nothing new waits on the database.
 
 ## 5. Showing it
 
-`/api/modes` gains the practice lengths, so the client stops keeping its own
-list. `GET /api/users/{name}` gains a `stats` list: kind, touch, results, average
-WPM and accuracy, and the best with its date and game. It is cached for 60
-seconds like the rest of the profile.
+`GET /api/users/{name}` gains a `stats` list: kind, its name, whether it is
+practice, touch, results, average WPM and accuracy, and the best with its
+date and game. Rated modes come first, then practice by length. It is
+cached for 60 seconds like the rest of the profile.
 
-The profile shows a table under the rating cards: one row per game type, with
-Best, Average, Accuracy and Results, and Keyboard / Touch screen tabs when the
-player has results on both. A best from a match links to its game. The
-layout is mocked on the design canvas before it's built.
+The profile shows a "Speed" table under the rating cards: one row per game
+type, with Best, Average and Accuracy, and the number of results under the
+type's name. Keyboard / Touch screen tabs appear when the player has results
+on both, opening on the one with more; a game type with no results has no
+row. A best from a match links to its game.
 
 Stats are public, like ratings. The privacy notice gains a line saying the
 game stores practice results and per-round speeds for signed-in players.
