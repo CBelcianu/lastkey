@@ -67,9 +67,11 @@ type practice struct {
 	touch   bool
 	text    []byte
 	onEnd   func(PracticeResult) // may be nil
+	onStop  func()               // called when the run ends in any way; may be nil
 
 	mu      sync.Mutex
 	over    bool
+	moving  bool      // move the player once the run is over
 	started time.Time // the first key's arrival; zero before it
 	timer   *time.Timer
 	attempt attempt
@@ -143,6 +145,21 @@ func (p *practice) Leave(*Client) {
 	p.stop()
 }
 
+// drain moves the player to the node replacing this one: now if they
+// haven't started typing, or else once the run is over.
+func (p *practice) drain() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.over:
+	case p.started.IsZero():
+		p.stop()
+		p.c.Move()
+	default:
+		p.moving = true
+	}
+}
+
 // end is the run's timer.
 func (p *practice) end() {
 	p.mu.Lock()
@@ -156,6 +173,7 @@ func (p *practice) end() {
 // anti-cheat disqualified it.
 func (p *practice) finish() {
 	p.stop()
+	defer p.moveOn()
 	speed := Speed{
 		WPM:      p.attempt.wpm(p.length, p.length),
 		Accuracy: p.attempt.accuracy(),
@@ -186,12 +204,22 @@ func (p *practice) finish() {
 
 func (p *practice) disqualify(f anticheat.Flag) {
 	p.stop()
+	defer p.moveOn()
 	stats.Disqualified[f.Reason].Add(1)
 	p.c.Send(protocol.Disqualified(f.Reason).Encode())
 }
 
+func (p *practice) moveOn() {
+	if p.moving {
+		p.c.Move()
+	}
+}
+
 func (p *practice) stop() {
 	p.over = true
+	if p.onStop != nil {
+		p.onStop()
+	}
 	if p.timer != nil {
 		p.timer.Stop()
 	}

@@ -1,9 +1,13 @@
 package game
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/CBelcianu/lastkey/server/internal/protocol"
 )
@@ -31,6 +35,9 @@ type Hub struct {
 	// seats holds where each signed-in user plays on this node, so that
 	// they're in one game at a time: two tabs can't play each other.
 	seats map[int64]seat
+
+	practices map[*practice]struct{} // the runs that haven't ended
+	draining  bool                   // see Drain
 }
 
 type seat struct {
@@ -39,7 +46,7 @@ type seat struct {
 }
 
 func NewHub(cfg Config) *Hub {
-	return &Hub{cfg: cfg, rooms: make(map[string]*Room), seats: make(map[int64]seat)}
+	return &Hub{cfg: cfg, rooms: make(map[string]*Room), seats: make(map[int64]seat), practices: make(map[*practice]struct{})}
 }
 
 // Mode is the game mode of this hub's rooms, e.g. "royale".
@@ -53,6 +60,10 @@ var (
 	// ErrPlayingElsewhere is the reason given to a signed-in player's
 	// connection when the same account joins a game on another one.
 	ErrPlayingElsewhere = errors.New("you joined a game in another tab or window")
+
+	// ErrMoved refuses a join because another node is taking over from this
+	// one. The player should be moved there (Client.Move), not shown it.
+	ErrMoved = errors.New("the game was just updated, try again")
 )
 
 // quickJoinAttempts bounds retries when quick-play lobbies keep filling up
@@ -76,17 +87,86 @@ func (h *Hub) Join(c *Client, mode byte, who Entrant, code string) (*Room, error
 // signed-in player, who then practices instead of playing in any room.
 // Lengths are PracticeLengths; touch says c types on a touch screen.
 func (h *Hub) Practice(c *Client, seconds int, touch bool) (Play, error) {
-	return seated(h, c, func() (Play, error) { return newPractice(&h.cfg, c, seconds, touch, h.OnPractice) })
+	return seated(h, c, func() (Play, error) {
+		p, err := newPractice(&h.cfg, c, seconds, touch, h.OnPractice)
+		if err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.draining {
+			return nil, ErrMoved
+		}
+		h.practices[p] = struct{}{}
+		p.onStop = func() { h.practiceEnded(p) }
+		return p, nil
+	})
+}
+
+func (h *Hub) practiceEnded(p *practice) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.practices, p)
+}
+
+// Drain hands this node's players over to the node replacing it. From now
+// on nobody can join here (ErrMoved). Players waiting in a lobby are moved
+// at once; games and practice runs already going are played to their end,
+// and their players moved after it.
+//
+// It returns when nothing is being played any more, or when ctx is done.
+func (h *Hub) Drain(ctx context.Context) {
+	h.mu.Lock()
+	h.draining = true
+	rooms := slices.Collect(maps.Values(h.rooms))
+	practices := slices.Collect(maps.Keys(h.practices))
+	h.mu.Unlock()
+	for _, r := range rooms {
+		r.drain()
+	}
+	for _, p := range practices {
+		p.drain()
+	}
+
+	poll := time.NewTicker(drainPoll)
+	defer poll.Stop()
+	for !h.idle() {
+		select {
+		case <-poll.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+const drainPoll = 50 * time.Millisecond
+
+func (h *Hub) idle() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.rooms) == 0 && len(h.practices) == 0
+}
+
+func (h *Hub) isDraining() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.draining
 }
 
 // seated runs join with c holding its account's seat, so that the account
 // plays one game or practice at a time.
 func seated[P Play](h *Hub, c *Client, join func() (P, error)) (P, error) {
 	var none P
+	if h.isDraining() {
+		return none, ErrMoved
+	}
 	h.claimSeat(c)
 	play, err := join()
 	if err != nil {
 		h.freeSeat(c)
+		if h.isDraining() {
+			err = ErrMoved // it failed because the rooms were closing
+		}
 		return none, err
 	}
 	if !h.takeSeat(c, play) {
@@ -157,13 +237,20 @@ func (h *Hub) join(c *Client, mode byte, who Entrant, code string) (*Room, error
 		// A lobby can fill or start after quickRoom picks it; pick again.
 		for range quickJoinAttempts {
 			room := h.quickRoom()
+			if room == nil {
+				return nil, ErrMoved
+			}
 			if _, err := room.Join(c, who); err == nil {
 				return room, nil
 			}
 		}
 		return nil, ErrNoQuickRoom
 	case protocol.ModeCreate:
-		return joinRoom(h.createRoom(), c, who)
+		room := h.createRoom()
+		if room == nil {
+			return nil, ErrMoved
+		}
+		return joinRoom(room, c, who)
 	case protocol.ModeJoin:
 		room := h.findRoom(code)
 		if room == nil {
@@ -182,20 +269,28 @@ func joinRoom(room *Room, c *Client, who Entrant) (*Room, error) {
 	return room, nil
 }
 
-// quickRoom returns a quick-play lobby that is accepting players.
+// quickRoom returns a quick-play lobby that is accepting players, or nil if
+// the hub is draining.
 func (h *Hub) quickRoom() *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.draining {
+		return nil
+	}
 	if h.quick == nil || !h.quick.accepting.Load() {
 		h.quick = h.newRoomLocked(true)
 	}
 	return h.quick
 }
 
-// createRoom opens a private lobby; its first player becomes host.
+// createRoom opens a private lobby; its first player becomes host. It
+// returns nil if the hub is draining.
 func (h *Hub) createRoom() *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.draining {
+		return nil
+	}
 	return h.newRoomLocked(false)
 }
 

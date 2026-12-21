@@ -195,6 +195,10 @@ func DecodeWelcome(frame []byte) (Welcome, bool) {
 // account joining a game elsewhere.
 const CloseKicked = 4000
 
+// CloseMoved is the WebSocket close code when another server is taking over
+// from this one, e.g. for an update: the client should connect again.
+const CloseMoved = 4001
+
 // NoHost is Lobby.Host for rooms without a host (quick play).
 const NoHost uint8 = 255
 

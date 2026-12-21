@@ -119,6 +119,7 @@ const (
 	evKeys
 	evStart
 	evPing
+	evDrain
 )
 
 type event struct {
@@ -181,6 +182,7 @@ type Room struct {
 	roundDQs   int     // players disqualified mid-round, before it was scored
 	eliminated []uint8 // in elimination order, worst first
 	dirty      bool
+	draining   bool // close once the game being played is over
 	timer      *time.Timer
 
 	progressRows []protocol.PlayerProgress // scratch for broadcastProgress
@@ -228,6 +230,10 @@ func (r *Room) Keys(c *Client, keys protocol.Keys) {
 }
 func (r *Room) Start(c *Client)              { r.post(event{kind: evStart, c: c}) }
 func (r *Room) Ping(c *Client, nonce uint32) { r.post(event{kind: evPing, c: c, nonce: nonce}) }
+
+// drain closes the room once no game is being played in it, moving its
+// players to the node replacing this one.
+func (r *Room) drain() { r.post(event{kind: evDrain}) }
 
 func (r *Room) post(ev event) bool {
 	select {
@@ -277,7 +283,20 @@ func (r *Room) handle(ev event, now time.Time) {
 		r.start(ev.c)
 	case evPing:
 		ev.c.Send(protocol.Pong(ev.nonce).Encode())
+	case evDrain:
+		r.draining = true
+		if r.phase == phaseLobby || r.phase == phaseOver {
+			r.moveOut()
+		}
 	}
+}
+
+// moveOut moves everyone to the node replacing this one, and closes the room.
+func (r *Room) moveOut() {
+	for c := range r.byClient {
+		c.Move()
+	}
+	r.phase = phaseClosed
 }
 
 func (r *Room) join(c *Client, who Entrant) (uint8, error) {
@@ -548,6 +567,10 @@ func (r *Room) gameOver() {
 			}
 		}
 		r.hub.OnResult(res)
+	}
+	if r.draining {
+		r.moveOut()
+		return
 	}
 	if !r.quick {
 		r.backToLobby()

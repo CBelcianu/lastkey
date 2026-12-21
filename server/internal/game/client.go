@@ -18,6 +18,7 @@ type Client struct {
 
 	once       sync.Once
 	kickReason string // set once, before Done closes
+	moved      bool   // likewise
 }
 
 func NewClient() *Client {
@@ -51,6 +52,25 @@ func (c *Client) Kick(reason string) {
 		c.kickReason = reason
 		close(c.Done)
 	})
+}
+
+// Move closes the client so that its player connects again, to the node
+// that is taking over from this one. Messages already sent still arrive.
+func (c *Client) Move() {
+	c.once.Do(func() {
+		c.moved = true
+		close(c.Done)
+	})
+}
+
+// Moved says whether the client was closed by Move, once Done is closed.
+func (c *Client) Moved() bool {
+	select {
+	case <-c.Done:
+		return c.moved
+	default:
+		return false
+	}
 }
 
 // KickReason says why the client was kicked, once Done is closed; it is

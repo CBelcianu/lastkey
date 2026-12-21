@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -16,7 +17,8 @@ const (
 	readLimit    = 1024
 	writeTimeout = 5 * time.Second
 	maxNameLen   = 16
-	ratingWait   = time.Second // longest a join waits to show a player's rating
+	moveWait     = 2 * time.Second // for the last players' connections to close
+	ratingWait   = time.Second     // longest a join waits to show a player's rating
 )
 
 type Server struct {
@@ -100,7 +102,9 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				c.Send(protocol.Error(msgTooManyJoins).Encode())
 				continue
 			}
-			if play, err = s.join(ctx, c, username, m); err != nil {
+			if play, err = s.join(ctx, c, username, m); errors.Is(err, game.ErrMoved) {
+				c.Move()
+			} else if err != nil {
 				c.Send(protocol.Error(err.Error()).Encode())
 			}
 
@@ -130,6 +134,24 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			}
 
 		default:
+			return
+		}
+	}
+}
+
+// Drain hands the players over to the server replacing this one, which must
+// already be the only one taking new connections: see game.Hub.Drain. It
+// returns once the games being played are over and their players have been
+// told, or when ctx is done.
+func (s *Server) Drain(ctx context.Context) {
+	s.Hub.Drain(ctx)
+	// Connections that aren't playing anything stay open, so don't insist.
+	ctx, cancel := context.WithTimeout(ctx, moveWait)
+	defer cancel()
+	for game.GlobalStats().Connections.Load() > 0 {
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
 			return
 		}
 	}
@@ -185,18 +207,21 @@ func writeLoop(ctx context.Context, conn *websocket.Conn, c *game.Client) {
 	for {
 		select {
 		case msg := <-c.Out:
-			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-			err := conn.Write(wctx, websocket.MessageBinary, msg)
-			cancel()
-			if err != nil {
+			if err := write(ctx, conn, msg); err != nil {
 				c.Close()
 				conn.CloseNow()
 				return
 			}
 		case <-c.Done:
-			// Kicked by the hub, closed by the room (outbox full), or by the
-			// reader on exit.
-			if reason := c.KickReason(); reason != "" {
+			// Moved or kicked by the hub, closed by the room (outbox full), or
+			// by the reader on exit.
+			if c.Moved() {
+				if flush(ctx, conn, c) == nil {
+					conn.Close(websocket.StatusCode(protocol.CloseMoved), "the game was updated")
+				} else {
+					conn.CloseNow()
+				}
+			} else if reason := c.KickReason(); reason != "" {
 				conn.Close(websocket.StatusCode(protocol.CloseKicked), reason)
 			} else {
 				conn.CloseNow()
@@ -206,6 +231,26 @@ func writeLoop(ctx context.Context, conn *websocket.Conn, c *game.Client) {
 			return
 		}
 	}
+}
+
+// flush writes the messages still queued for c.
+func flush(ctx context.Context, conn *websocket.Conn, c *game.Client) error {
+	for {
+		select {
+		case msg := <-c.Out:
+			if err := write(ctx, conn, msg); err != nil {
+				return err
+			}
+		default:
+			return nil
+		}
+	}
+}
+
+func write(ctx context.Context, conn *websocket.Conn, msg []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	return conn.Write(ctx, websocket.MessageBinary, msg)
 }
 
 func cleanName(s string) string {
