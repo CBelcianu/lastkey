@@ -53,6 +53,17 @@ func record(pool *pgxpool.Pool, rs ...game.Result) *results.Recorder {
 	return rec
 }
 
+// recordRuns saves practice runs through a fresh Recorder and waits until
+// it is done.
+func recordRuns(pool *pgxpool.Pool, runs ...game.PracticeResult) *results.Recorder {
+	rec := results.NewForTest(pool, 64, time.Millisecond)
+	for _, r := range runs {
+		rec.RecordPractice(r)
+	}
+	rec.Close()
+	return rec
+}
+
 type ratingRow struct {
 	state       []byte
 	display     int

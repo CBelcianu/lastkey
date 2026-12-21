@@ -1,10 +1,11 @@
 // Package results saves finished games and updates ratings, and serves them
 // back: leaderboards, profiles and single games.
 //
-// It owns the games, game_players and ratings tables, and every rule about
-// which games count (see rules.go). Rooms hand over results through Record,
-// which never blocks and never fails; a background worker saves them, so a
-// game never waits on the database.
+// It owns the games, game_players, ratings, round_results and player_stats
+// tables, and every rule about which games and results count (see
+// rules.go). Rooms hand over results through Record, and practice runs
+// through RecordPractice; neither blocks or fails. A background worker saves
+// them, so a game never waits on the database.
 package results
 
 import (
@@ -35,7 +36,7 @@ var retryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second,
 // data over HTTP.
 type Recorder struct {
 	pool        *pgxpool.Pool
-	queue       chan game.Result
+	queue       chan job
 	retryDelays []time.Duration
 
 	closing   atomic.Bool
@@ -47,6 +48,7 @@ type Recorder struct {
 
 	stats struct {
 		saved, rated, unratedCorrupt   atomic.Uint64
+		practiceSaved                  atomic.Uint64
 		queueFull, failed, closedEarly atomic.Uint64
 	}
 
@@ -64,7 +66,7 @@ func newRecorder(pool *pgxpool.Pool, size int, delays []time.Duration) *Recorder
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Recorder{
 		pool:        pool,
-		queue:       make(chan game.Result, size),
+		queue:       make(chan job, size),
 		retryDelays: delays,
 		stopCtx:     ctx,
 		stop:        cancel,
@@ -77,16 +79,35 @@ func newRecorder(pool *pgxpool.Pool, size int, delays []time.Duration) *Recorder
 	return r
 }
 
+// job is one thing for the worker to save: a game or a practice run.
+type job struct {
+	game *game.Result
+	run  *game.PracticeResult
+}
+
+func (j job) String() string {
+	if j.run != nil {
+		return "practice run " + j.run.RunID.String()
+	}
+	return "game " + j.game.GameID.String()
+}
+
 // Record queues a finished game to be saved. It returns at once. If the queue
 // is full, or the Recorder is closed, the game is dropped and counted.
 // Suitable as game.Hub.OnResult.
-func (r *Recorder) Record(res game.Result) {
+func (r *Recorder) Record(res game.Result) { r.enqueue(job{game: &res}) }
+
+// RecordPractice queues a finished practice run, to add to its player's
+// stats, like Record. Suitable as game.Hub.OnPractice.
+func (r *Recorder) RecordPractice(run game.PracticeResult) { r.enqueue(job{run: &run}) }
+
+func (r *Recorder) enqueue(j job) {
 	if r.closing.Load() {
 		r.stats.closedEarly.Add(1)
 		return
 	}
 	select {
-	case r.queue <- res:
+	case r.queue <- j:
 	default:
 		r.stats.queueFull.Add(1)
 	}
@@ -109,17 +130,17 @@ func (r *Recorder) work() {
 	defer close(r.done)
 	for {
 		select {
-		case res := <-r.queue:
-			r.saveWithRetries(res)
+		case j := <-r.queue:
+			r.saveWithRetries(j)
 		case <-r.drain:
 			for {
 				select {
-				case res := <-r.queue:
+				case j := <-r.queue:
 					if r.stopCtx.Err() != nil {
 						r.stats.closedEarly.Add(1)
 						continue
 					}
-					r.saveWithRetries(res)
+					r.saveWithRetries(j)
 				default:
 					return
 				}
@@ -128,22 +149,18 @@ func (r *Recorder) work() {
 	}
 }
 
-func (r *Recorder) saveWithRetries(res game.Result) {
+func (r *Recorder) saveWithRetries(j job) {
 	for attempt := 0; ; attempt++ {
 		ctx, cancel := context.WithTimeout(r.stopCtx, saveTimeout)
-		rated, err := r.save(ctx, res)
+		err := r.saveJob(ctx, j)
 		cancel()
 		if err == nil {
-			r.stats.saved.Add(1)
-			if rated {
-				r.stats.rated.Add(1)
-			}
 			return
 		}
 		closing := r.closing.Load()
 		if attempt == len(r.retryDelays) || closing {
 			r.stats.failed.Add(1)
-			log.Printf("results: game %s not saved after %d attempts: %v", res.GameID, attempt+1, err)
+			log.Printf("results: %s not saved after %d attempts: %v", j, attempt+1, err)
 			return
 		}
 		select {
@@ -153,11 +170,31 @@ func (r *Recorder) saveWithRetries(res game.Result) {
 	}
 }
 
+// saveJob saves j once and counts it if saved.
+func (r *Recorder) saveJob(ctx context.Context, j job) error {
+	if j.run != nil {
+		err := r.savePractice(ctx, *j.run)
+		if err == nil {
+			r.stats.practiceSaved.Add(1)
+		}
+		return err
+	}
+	rated, err := r.save(ctx, *j.game)
+	if err == nil {
+		r.stats.saved.Add(1)
+		if rated {
+			r.stats.rated.Add(1)
+		}
+	}
+	return err
+}
+
 // WriteMetrics writes the Recorder's counters in Prometheus text format.
 func (r *Recorder) WriteMetrics(w io.Writer) {
 	s := &r.stats
 	fmt.Fprintf(w, "lastkey_results_saved_total %d\n", s.saved.Load())
 	fmt.Fprintf(w, "lastkey_results_rated_total %d\n", s.rated.Load())
+	fmt.Fprintf(w, "lastkey_results_practice_saved_total %d\n", s.practiceSaved.Load())
 	fmt.Fprintf(w, "lastkey_results_unrated_bad_state_total %d\n", s.unratedCorrupt.Load())
 	fmt.Fprintf(w, "lastkey_results_dropped_total{reason=\"queue_full\"} %d\n", s.queueFull.Load())
 	fmt.Fprintf(w, "lastkey_results_dropped_total{reason=\"save_failed\"} %d\n", s.failed.Load())

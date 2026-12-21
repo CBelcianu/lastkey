@@ -17,8 +17,8 @@ type seat struct {
 	provisional                 bool // after this game
 }
 
-// save writes one game, and its rating changes if it is rated, in one
-// transaction. Saving a game that is already saved does nothing, so a retry
+// save writes one game, its rating changes if it is rated, and its players'
+// speeds and stats, in one transaction. Saving a game that is already saved does nothing, so a retry
 // after a lost commit acknowledgement is harmless.
 func (r *Recorder) save(ctx context.Context, res game.Result) (rated bool, err error) {
 	var seats []seat
@@ -59,6 +59,7 @@ func (r *Recorder) save(ctx context.Context, res game.Result) (rated bool, err e
 				res.GameID, int16(i+1), p.UserID, p.Name, p.Disqualified, flagsJSON(p),
 				jsonOrNull(s.before), jsonOrNull(s.after), s.displayBefore, s.displayAfter)
 		}
+		queueGameStats(res, b)
 		return tx.SendBatch(ctx, b).Close()
 	})
 	if err == nil && rated {

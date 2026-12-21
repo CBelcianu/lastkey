@@ -55,6 +55,7 @@ func main() {
 	if pool != nil {
 		rec = results.New(pool)
 		hub.OnResult = rec.Record
+		hub.OnPractice = rec.RecordPractice
 		srv.Rating = rec.Rating
 		mux.Handle("/api/", rec.Handler())
 	} else {
