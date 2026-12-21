@@ -127,6 +127,10 @@ class Reader {
  *  game in another tab. */
 export const CLOSE_KICKED = 4000
 
+/** WebSocket close code when another server is taking over from the one we
+ *  were on, e.g. for an update: connect again. */
+export const CLOSE_MOVED = 4001
+
 export interface LobbyPlayer {
   id: number
   name: string // a username if signed in, else the name a guest chose

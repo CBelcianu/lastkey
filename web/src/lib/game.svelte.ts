@@ -20,6 +20,7 @@ export type RoundRow = P.RoundResult
 const NO_HOST = 255
 const FLUSH_MS = 50 // how often typed keys are sent
 const PING_MS = 2000
+const ROOM_CLOSED = 'The game was just updated, which closed your room. Please create a new one.'
 
 /** Client-side match state. The server is authoritative for scores; the
  *  client only renders your own input immediately for responsiveness. */
@@ -57,6 +58,7 @@ export class Game {
 
   private ws: WebSocket | null = null
   private lastJoin: [mode: number, name: string, code: string, seconds: number] = [P.Mode.Quick, '', '', 0]
+  private roomClosed = false // the private room we played in is gone
   private keys: number[] = []
   private lastKeyAt = 0
   private timers: number[] = []
@@ -76,6 +78,8 @@ export class Game {
     const name = this.lastJoin[1]
     if (this.isQuick) {
       this.join(P.Mode.Quick, name)
+    } else if (this.roomClosed) {
+      this.toMenu(ROOM_CLOSED)
     } else if (this.ws?.readyState === WebSocket.OPEN) {
       // The server already put this private room back in its lobby.
       this.phase = 'lobby'
@@ -194,12 +198,45 @@ export class Game {
       this.stopTimers()
       this.ws = null
       if (e.code === P.CLOSE_KICKED) {
-        this.error = e.reason
-        this.phase = 'menu'
-      } else if (this.phase !== 'menu' && this.phase !== 'over') {
-        this.error = 'Disconnected from the server.'
-        this.phase = 'menu'
+        this.toMenu(e.reason)
+      } else if (e.code === P.CLOSE_MOVED) {
+        this.move()
+      } else {
+        this.disconnected()
       }
+    }
+  }
+
+  private toMenu(error: string) {
+    this.error = error
+    this.phase = 'menu'
+  }
+
+  private disconnected() {
+    if (this.phase !== 'menu' && this.phase !== 'over') this.toMenu('Disconnected from the server.')
+  }
+
+  /** Carries on with the server that took over from the one we were on. It
+   *  let us finish any match or practice run first. */
+  private move() {
+    switch (this.phase) {
+      case 'joining':
+        this.connect()
+        break
+      case 'lobby':
+        if (this.isQuick) this.join(P.Mode.Quick, this.lastJoin[1])
+        else this.toMenu(ROOM_CLOSED)
+        break
+      case 'over':
+        this.roomClosed = !this.isQuick
+        break
+      case 'practice':
+        if (this.practiceEnd || this.disqualified) break // the next run connects again
+        if (this.lastKeyAt === 0) this.startPractice(this.lastJoin[3])
+        else this.disconnected()
+        break
+      default:
+        this.disconnected()
     }
   }
 
@@ -244,6 +281,7 @@ export class Game {
         this.lastRound = []
         this.round = 0
         this.disqualified = ''
+        this.roomClosed = false
         this.phase = 'lobby'
         break
 
