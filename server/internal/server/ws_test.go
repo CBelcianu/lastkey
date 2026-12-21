@@ -78,7 +78,7 @@ func next(t *testing.T, conn *websocket.Conn, typ byte) ([]byte, error) {
 	}
 }
 
-func TestSignedInPlayersPlayUnderTheirUsernameAndRating(t *testing.T) {
+func TestLobbyShowsUsernamesRatingsAndPhones(t *testing.T) {
 	url := newTestServer(t)
 	ada := dial(t, url, "7:ada")
 	send(t, ada, protocol.Join{Mode: protocol.ModeCreate, Name: "Not Ada"}.Encode())
@@ -89,7 +89,7 @@ func TestSignedInPlayersPlayUnderTheirUsernameAndRating(t *testing.T) {
 	welcome, _ := protocol.DecodeWelcome(frame)
 
 	guest := dial(t, url, "")
-	send(t, guest, protocol.Join{Mode: protocol.ModeJoin, Name: "ada", Code: welcome.Code}.Encode())
+	send(t, guest, protocol.Join{Mode: protocol.ModeJoin, Name: "ada", Code: welcome.Code, Touch: true}.Encode())
 	next(t, guest, protocol.SWelcome)
 	frame, err = next(t, guest, protocol.SLobby)
 	if err != nil {
@@ -98,7 +98,7 @@ func TestSignedInPlayersPlayUnderTheirUsernameAndRating(t *testing.T) {
 	lobby, _ := protocol.DecodeLobby(frame)
 	want := []protocol.LobbyPlayer{
 		{ID: 0, Name: "ada", Alive: true, SignedIn: true, Rating: 1507, Provisional: true},
-		{ID: 1, Name: "ada", Alive: true},
+		{ID: 1, Name: "ada", Alive: true, Touch: true}, // joined from a phone
 	}
 	if len(lobby.Players) != 2 || lobby.Players[0] != want[0] || lobby.Players[1] != want[1] {
 		t.Fatalf("lobby = %+v, want %+v", lobby.Players, want)

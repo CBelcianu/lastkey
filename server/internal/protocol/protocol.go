@@ -65,24 +65,38 @@ func payload(frame []byte, typ byte) *reader {
 // ---------------------------------------------------------------------------
 // Client -> server
 
-// Join asks to enter a room. Layout: [u8 mode][str8 name][str8 code].
+// Join asks to enter a room.
+// Layout: [u8 mode][str8 name][str8 code][u8 flags], flags: JoinTouch.
+// Clients from before flags existed leave the flags byte out.
 type Join struct {
-	Mode byte // ModeQuick, ModeCreate or ModeJoin
-	Name string
-	Code string // room code, for ModeJoin
+	Mode  byte // ModeQuick, ModeCreate or ModeJoin
+	Name  string
+	Code  string // room code, for ModeJoin
+	Touch bool   // the player types on a touch screen's keyboard
 }
 
+// Join flags.
+const JoinTouch = 1 << 0
+
 func (m Join) Encode() []byte {
-	w := newWriter(CJoin, 3+len(m.Name)+len(m.Code))
+	w := newWriter(CJoin, 4+len(m.Name)+len(m.Code))
 	w.u8(m.Mode)
 	w.str8(m.Name)
 	w.str8(m.Code)
+	var f uint8
+	if m.Touch {
+		f |= JoinTouch
+	}
+	w.u8(f)
 	return w.b
 }
 
 func DecodeJoin(frame []byte) (Join, bool) {
 	r := payload(frame, CJoin)
 	m := Join{Mode: r.u8(), Name: r.str8(), Code: r.str8()}
+	if r.more() {
+		m.Touch = r.u8()&JoinTouch != 0
+	}
 	return m, r.ok()
 }
 
@@ -174,7 +188,7 @@ const NoHost uint8 = 255
 
 // Lobby lists everyone in the room.
 // Layout: [u8 hostId][u8 n] n x ([u8 id][str8 name][u8 flags][u16 rating]),
-// flags: LobbyAlive | LobbySignedIn | LobbyProvisional.
+// flags: LobbyAlive | LobbySignedIn | LobbyProvisional | LobbyTouch.
 type Lobby struct {
 	Host    uint8 // NoHost in quick play
 	Players []LobbyPlayer
@@ -186,6 +200,7 @@ type LobbyPlayer struct {
 	Alive       bool
 	SignedIn    bool
 	Provisional bool   // the rating is still settling
+	Touch       bool   // types on a touch screen's keyboard
 	Rating      uint16 // in the room's mode; 0 shows none
 }
 
@@ -194,6 +209,7 @@ const (
 	LobbyAlive       = 1 << 0
 	LobbySignedIn    = 1 << 1
 	LobbyProvisional = 1 << 2
+	LobbyTouch       = 1 << 3
 )
 
 func (m Lobby) Encode() []byte {
@@ -213,6 +229,9 @@ func (m Lobby) Encode() []byte {
 		if p.Provisional {
 			f |= LobbyProvisional
 		}
+		if p.Touch {
+			f |= LobbyTouch
+		}
 		w.u8(f)
 		w.u16(p.Rating)
 	}
@@ -227,6 +246,7 @@ func DecodeLobby(frame []byte) (Lobby, bool) {
 		p := LobbyPlayer{ID: r.u8(), Name: r.str8()}
 		f := r.u8()
 		p.Alive, p.SignedIn, p.Provisional = f&LobbyAlive != 0, f&LobbySignedIn != 0, f&LobbyProvisional != 0
+		p.Touch = f&LobbyTouch != 0
 		p.Rating = r.u16()
 		m.Players[i] = p
 	}

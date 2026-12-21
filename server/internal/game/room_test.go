@@ -231,7 +231,7 @@ func TestHubJoinPrivateRoomsByCode(t *testing.T) {
 	}
 }
 
-func TestLobbyShowsWhoIsSignedInAndTheirRating(t *testing.T) {
+func TestLobbyShowsWhoIsSignedInTheirRatingAndPhones(t *testing.T) {
 	hub := NewHub(fastConfig(4))
 	ada := NewClient()
 	ada.UserID = 7
@@ -240,13 +240,13 @@ func TestLobbyShowsWhoIsSignedInAndTheirRating(t *testing.T) {
 		t.Fatal(err)
 	}
 	guest := NewClient()
-	if _, err := room.Join(guest, Entrant{Name: "ada"}); err != nil {
+	if _, err := room.Join(guest, Entrant{Name: "ada", Touch: true}); err != nil {
 		t.Fatal(err)
 	}
 	lobby, ok := protocol.DecodeLobby(waitFor(t, guest, protocol.SLobby))
 	want := []protocol.LobbyPlayer{
 		{ID: 0, Name: "ada", Alive: true, SignedIn: true, Rating: 1612, Provisional: true},
-		{ID: 1, Name: "ada", Alive: true}, // a guest using the name: shown as a guest, unrated
+		{ID: 1, Name: "ada", Alive: true, Touch: true}, // a guest using the name, on a phone: shown as a guest, unrated
 	}
 	if !ok || len(lobby.Players) != 2 || lobby.Players[0] != want[0] || lobby.Players[1] != want[1] {
 		t.Fatalf("lobby = %+v, want %+v", lobby.Players, want)

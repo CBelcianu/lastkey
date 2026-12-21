@@ -28,13 +28,12 @@ func roundTrip[T any](t *testing.T, m interface{ Encode() []byte }, decode func(
 }
 
 func TestMessagesRoundTrip(t *testing.T) {
-	roundTrip(t, Join{Mode: ModeJoin, Name: "ada", Code: "ABCDE"}, DecodeJoin)
 	roundTrip(t, Keys{{DtMs: 120, Char: 'a'}, {DtMs: 0, Char: Backspace}}, DecodeKeys)
 	roundTrip(t, Ping(0xDEADBEEF), DecodePing)
 	roundTrip(t, Welcome{You: 3, Code: "XYZWV", MaxPlayers: 16}, DecodeWelcome)
 	roundTrip(t, Lobby{Host: NoHost, Players: []LobbyPlayer{
 		{ID: 0, Name: "a", Alive: true},
-		{ID: 7, Name: "bob", SignedIn: true, Rating: 1500, Provisional: true},
+		{ID: 7, Name: "bob", SignedIn: true, Rating: 1500, Provisional: true, Touch: true},
 		{ID: 9, Name: "cy", Alive: true, SignedIn: true, Rating: 2104},
 	}}, DecodeLobby)
 	roundTrip(t, RoundStart{Round: 2, Countdown: 3 * time.Second, Duration: 20 * time.Second, Text: "the quick fox"}, DecodeRoundStart)
@@ -46,6 +45,32 @@ func TestMessagesRoundTrip(t *testing.T) {
 	roundTrip(t, Disqualified(2), DecodeDisqualified)
 }
 
+// Join's flags byte is optional, so it is tested apart from the other
+// messages: a Join without it is valid, not truncated.
+func TestJoinRoundTripAndOlderClients(t *testing.T) {
+	for _, m := range []Join{
+		{Mode: ModeJoin, Name: "ada", Code: "ABCDE"},
+		{Mode: ModeQuick, Name: "bob", Touch: true},
+	} {
+		got, ok := DecodeJoin(m.Encode())
+		if !ok || got != m {
+			t.Errorf("round trip of %+v = %+v, %v", m, got, ok)
+		}
+	}
+
+	// A client from before the flags byte: a join, not on a touch screen.
+	old := []byte{CJoin, ModeJoin, 1, 'a', 2, 'X', 'Y'}
+	if got, ok := DecodeJoin(old); !ok || got != (Join{Mode: ModeJoin, Name: "a", Code: "XY"}) {
+		t.Errorf("join without flags = %+v, %v", got, ok)
+	}
+	// Anything shorter than mode, name and code is truncated.
+	for n := 1; n < len(old); n++ {
+		if _, ok := DecodeJoin(old[:n]); ok {
+			t.Errorf("decoding %d of %d bytes succeeded", n, len(old))
+		}
+	}
+}
+
 // The web client mirrors this layout by hand, so pin it byte for byte.
 func TestWireLayout(t *testing.T) {
 	cases := []struct {
@@ -54,7 +79,9 @@ func TestWireLayout(t *testing.T) {
 		want []byte
 	}{
 		{"join", Join{Mode: ModeQuick, Name: "ab", Code: ""}.Encode(),
-			[]byte{CJoin, 0, 2, 'a', 'b', 0}},
+			[]byte{CJoin, 0, 2, 'a', 'b', 0, 0}},
+		{"join on a touch screen", Join{Mode: ModeJoin, Name: "a", Code: "B", Touch: true}.Encode(),
+			[]byte{CJoin, 2, 1, 'a', 1, 'B', 1}},
 		{"keys", Keys{{DtMs: 0x0102, Char: 'x'}}.Encode(),
 			[]byte{CKeys, 1, 0x02, 0x01, 'x'}},
 		{"progress", Progress{Round: 3, Elapsed: 0x0104 * time.Millisecond, Players: []PlayerProgress{{9, 0x0201, 0x0050}}}.Encode(),
@@ -63,6 +90,8 @@ func TestWireLayout(t *testing.T) {
 			[]byte{SRoundEnd, 1, 1, 2, 5, 0, 6, 0, 1}},
 		{"lobby", Lobby{Host: 1, Players: []LobbyPlayer{{ID: 4, Name: "z", Alive: true, SignedIn: true, Provisional: true, Rating: 0x05dc}}}.Encode(),
 			[]byte{SLobby, 1, 1, 4, 1, 'z', 0b111, 0xdc, 0x05}},
+		{"lobby, touch screen", Lobby{Host: 1, Players: []LobbyPlayer{{ID: 4, Name: "z", Touch: true}}}.Encode(),
+			[]byte{SLobby, 1, 1, 4, 1, 'z', 0b1000, 0, 0}},
 		{"start", Start{}.Encode(), []byte{CStart}},
 		{"game over", GameOver{ID: [16]byte{0xaa, 15: 0xbb}, Mode: "r", Order: []uint8{2, 0}}.Encode(),
 			[]byte{SGameOver, 0xaa, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xbb, 1, 'r', 2, 2, 0}},

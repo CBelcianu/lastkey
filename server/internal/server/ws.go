@@ -88,7 +88,9 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				room.Leave(c)
 				room = nil
 			}
-			room, err = s.Hub.Join(c, m.Mode, s.entrant(ctx, c, username, m.Name), strings.ToUpper(m.Code))
+			who := s.entrant(ctx, c, username, m.Name)
+			who.Touch = m.Touch
+			room, err = s.Hub.Join(c, m.Mode, who, strings.ToUpper(m.Code))
 			if err != nil {
 				c.Send(protocol.Error(err.Error()).Encode())
 			}

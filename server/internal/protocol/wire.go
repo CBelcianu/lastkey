@@ -55,6 +55,10 @@ type reader struct {
 
 func (r *reader) ok() bool { return !r.bad }
 
+// more reports whether bytes are left, for optional fields at the end of a
+// message that older clients leave out.
+func (r *reader) more() bool { return !r.bad && len(r.b) > 0 }
+
 func (r *reader) take(n int) []byte {
 	if r.bad || len(r.b) < n {
 		r.bad = true

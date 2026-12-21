@@ -74,6 +74,7 @@ type Entrant struct {
 	Name        string // the username of a signed-in player
 	Rating      int    // in the room's mode; 0 shows none
 	Provisional bool
+	Touch       bool // types on a touch screen's keyboard, shown to everyone
 }
 
 var (
@@ -128,6 +129,7 @@ type player struct {
 	name        string
 	rating      uint16
 	provisional bool
+	touch       bool
 	c           *Client
 	connected   bool
 	alive       bool
@@ -274,7 +276,7 @@ func (r *Room) join(c *Client, who Entrant) (uint8, error) {
 	}
 	p := &player{
 		id: r.nextID, name: who.Name, c: c, connected: true, alive: true,
-		rating: uint16(min(max(who.Rating, 0), 0xffff)), provisional: who.Provisional,
+		rating: uint16(min(max(who.Rating, 0), 0xffff)), provisional: who.Provisional, touch: who.Touch,
 		limit: newKeyLimiter(r.cfg.KeyRate, r.cfg.KeyBurst, time.Now()),
 		ac:    anticheat.NewTracker(&r.cfg.AntiCheat),
 	}
@@ -625,7 +627,7 @@ func (r *Room) broadcastLobby() {
 	for i, p := range r.players {
 		lobby.Players[i] = protocol.LobbyPlayer{
 			ID: p.id, Name: p.name, Alive: p.alive,
-			SignedIn: p.c.UserID != 0, Rating: p.rating, Provisional: p.provisional,
+			SignedIn: p.c.UserID != 0, Rating: p.rating, Provisional: p.provisional, Touch: p.touch,
 		}
 	}
 	r.broadcast(lobby.Encode())
