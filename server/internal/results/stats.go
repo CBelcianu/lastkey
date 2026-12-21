@@ -3,10 +3,13 @@ package results
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/CBelcianu/lastkey/server/internal/game"
+	"github.com/CBelcianu/lastkey/server/internal/rating"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -110,4 +113,102 @@ func (r *Recorder) savePractice(ctx context.Context, run game.PracticeResult) er
 	b := &pgx.Batch{}
 	queueTotals(b, t)
 	return r.pool.SendBatch(ctx, b).Close()
+}
+
+// statJSON is one game type and device on a profile.
+type statJSON struct {
+	Kind     string    `json:"kind"`     // a mode ID or practice-<seconds>
+	Name     string    `json:"name"`     // "Battle royale", "Practice 30s"
+	Practice bool      `json:"practice"` // results are practice runs, not rounds
+	Touch    bool      `json:"touch"`
+	Results  int       `json:"results"`
+	Average  int       `json:"average"`  // WPM
+	Accuracy int       `json:"accuracy"` // average, per 10,000
+	Best     *bestJSON `json:"best,omitempty"`
+}
+
+type bestJSON struct {
+	WPM      int       `json:"wpm"`
+	Accuracy int       `json:"accuracy"` // per 10,000
+	At       time.Time `json:"at"`
+	Game     string    `json:"game,omitempty"` // the game, for a best set in a match
+}
+
+// statsOf reads a player's totals for their profile: rated modes first, then
+// practice by length, keyboard before touch screen.
+func statsOf(ctx context.Context, q pgxQuerier, userID int64) ([]statJSON, error) {
+	rows, err := q.Query(ctx, `SELECT kind, touch, results, wpm_sum, accuracy_sum,
+			best_wpm, best_accuracy, best_at, best_game
+		FROM player_stats WHERE user_id = $1 AND results > 0`, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := []statJSON{}
+	var (
+		s              statJSON
+		wpmSum, accSum int64
+		bestWPM, acc   *int
+		at             *time.Time
+		gameID         *game.GameID
+	)
+	_, err = pgx.ForEachRow(rows, []any{&s.Kind, &s.Touch, &s.Results, &wpmSum, &accSum, &bestWPM, &acc, &at, &gameID}, func() error {
+		s.Name, s.Practice = kindName(s.Kind)
+		s.Average = int((wpmSum + int64(s.Results)/2) / int64(s.Results))
+		s.Accuracy = int((accSum + int64(s.Results)/2) / int64(s.Results))
+		s.Best = nil
+		if bestWPM != nil && acc != nil && at != nil {
+			s.Best = &bestJSON{WPM: *bestWPM, Accuracy: *acc, At: *at}
+			if gameID != nil {
+				s.Best.Game = gameID.String()
+			}
+		}
+		out = append(out, s)
+		return nil
+	})
+	slices.SortStableFunc(out, func(a, b statJSON) int {
+		return cmp.Or(cmp.Compare(kindOrder(a.Kind), kindOrder(b.Kind)), cmp.Compare(a.Kind, b.Kind), cmpBool(a.Touch, b.Touch))
+	})
+	return out, err
+}
+
+type pgxQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// kindName is how a game type shows on a profile, and whether its results
+// are practice runs.
+func kindName(kind string) (string, bool) {
+	if m, ok := rating.Lookup(kind); ok {
+		return m.Name, false
+	}
+	if s, ok := strings.CutPrefix(kind, "practice-"); ok {
+		return "Practice " + s + "s", true
+	}
+	return kind, false
+}
+
+// kindOrder places rated modes first, in their order, then practice lengths,
+// then anything no longer offered.
+func kindOrder(kind string) int {
+	modes := rating.All()
+	if i := slices.IndexFunc(modes, func(m rating.Mode) bool { return m.ID == kind }); i >= 0 {
+		return i
+	}
+	for i, s := range game.PracticeLengths {
+		if kind == practiceKindOf(s) {
+			return len(modes) + i
+		}
+	}
+	return math.MaxInt
+}
+
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	default:
+		return -1
+	}
 }

@@ -33,7 +33,7 @@ const (
 //
 //	GET /api/modes                 registered game modes
 //	GET /api/leaderboard/{mode}    top players by score, settled ratings only
-//	GET /api/users/{username}      a player's ratings and recent games
+//	GET /api/users/{username}      a player's ratings, speeds and recent games
 //	GET /api/games/{id}            one game's placements and rating changes
 func (r *Recorder) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -102,6 +102,7 @@ func (r *Recorder) leaderboard(w http.ResponseWriter, req *http.Request) {
 type profileJSON struct {
 	Username    string          `json:"username"`
 	Ratings     []ratingJSON    `json:"ratings"`
+	Stats       []statJSON      `json:"stats"`
 	RecentGames []profileGameJS `json:"recentGames"`
 }
 
@@ -148,6 +149,10 @@ func (r *Recorder) profile(w http.ResponseWriter, req *http.Request) {
 			out.Ratings = append(out.Ratings, rt)
 			return nil
 		}); err != nil {
+			return nil, err
+		}
+
+		if out.Stats, err = statsOf(ctx, r.pool, userID); err != nil {
 			return nil, err
 		}
 

@@ -86,7 +86,7 @@ func countedRounds(p game.Placement) []game.Speed {
 
 // practiceKind is the game type a practice run counts under, if it counts.
 func practiceKind(run game.PracticeResult) (string, bool) {
-	return fmt.Sprintf("practice-%d", run.Seconds), run.UserID != 0 && run.Speed.Correct > 0
+	return practiceKindOf(run.Seconds), run.UserID != 0 && run.Speed.Correct > 0
 }
 
 // signedIn returns the user IDs in res, in placement order.
@@ -99,3 +99,5 @@ func signedIn(res game.Result) []int64 {
 	}
 	return ids
 }
+
+func practiceKindOf(seconds int) string { return fmt.Sprintf("practice-%d", seconds) }

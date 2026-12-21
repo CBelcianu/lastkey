@@ -1,6 +1,7 @@
 package results_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +198,52 @@ func TestDeletingAnAccountDeletesItsStatsButNotItsRounds(t *testing.T) {
 	}
 	if n := count(t, pool, "SELECT count(*) FROM round_results WHERE game_id = $1", late.GameID); n != 0 {
 		t.Errorf("%d round rows for a deleted account", n)
+	}
+}
+
+func TestAProfileShowsSpeedsByTypeAndDevice(t *testing.T) {
+	pool := dbtest.New(t)
+	ada, bob := newUser(t, pool, "ada"), newUser(t, pool, "bob")
+	res := result("royale", true, ada, bob)
+	res.Placements[0].Rounds = []game.Speed{speed(1, 80, 9500, false), speed(2, 91, 9800, false)}
+	rec := record(pool, res)
+	recordRuns(pool,
+		practiceRun(ada, 30, true, speed(0, 60, 9000, false)),
+		practiceRun(ada, 30, false, speed(0, 70, 9600, false)),
+		practiceRun(ada, 15, false, speed(0, 150, 9900, true)), // flagged: no best
+	)
+
+	type stat struct {
+		Kind, Name       string
+		Practice, Touch  bool
+		Results, Average int
+		Accuracy         int
+		Best             *struct {
+			WPM, Accuracy int
+			At            time.Time
+			Game          string
+		}
+	}
+	var prof struct{ Stats []stat }
+	if code := get(t, rec.Handler(), "/api/users/ada", &prof); code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	var got []string
+	for _, s := range prof.Stats {
+		got = append(got, fmt.Sprintf("%s/%v", s.Kind, s.Touch))
+	}
+	if want := "royale/false practice-15/false practice-30/false practice-30/true"; strings.Join(got, " ") != want {
+		t.Fatalf("stats in order %v, want %s", got, want)
+	}
+	royale, p15 := prof.Stats[0], prof.Stats[1]
+	if royale.Name != "Battle royale" || royale.Practice || royale.Results != 2 || royale.Average != 86 || royale.Accuracy != 9650 ||
+		royale.Best == nil || royale.Best.WPM != 91 || royale.Best.Accuracy != 9800 || royale.Best.Game != res.GameID.String() {
+		t.Errorf("royale = %+v, best %+v", royale, royale.Best)
+	}
+	if p15.Name != "Practice 15s" || !p15.Practice || p15.Results != 1 || p15.Average != 150 || p15.Best != nil {
+		t.Errorf("practice 15 = %+v", p15)
+	}
+	if b := prof.Stats[2].Best; b == nil || b.WPM != 70 || b.Game != "" || b.At.IsZero() {
+		t.Errorf("practice 30's best = %+v", b)
 	}
 }
