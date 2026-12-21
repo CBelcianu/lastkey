@@ -31,6 +31,11 @@
     <li>The username you choose, and when you joined, last signed in and last changed your username.</li>
     <li>Your sessions: a scrambled copy of each sign-in token, and when it expires.</li>
     <li>Your rating in each game mode, and your games: finishing place, disqualifications and rating changes.</li>
+    <li>
+      Your typing speed: for each round of a quick-play game, your words per minute, accuracy and whether you typed on a
+      touch screen, kept with the game. Practice runs are scored by the server; of those the game keeps only running
+      totals and your best run, per test length and device.
+    </li>
   </ul>
   <p>
     Your username, ratings and game history are public: they appear in lobbies, on the leaderboard, on your profile and on
@@ -72,8 +77,9 @@
   <h3>Deleting your account</h3>
   <p>
     Sign in, open your profile (your username at the top of the page) and choose <b>Delete account</b>. This deletes your
-    account, sessions and ratings at once. Your past games stay in the history so other players' results still add up,
-    but your seat in them is shown as "deleted player", with nothing that leads back to you.
+    account, sessions, ratings and speed totals at once. Your past games stay in the history so other players' results
+    still add up, but your seat in them, and your speed in each of their rounds, is shown as "deleted player", with nothing
+    that leads back to you.
   </p>
 
   <h3>Your rights</h3>

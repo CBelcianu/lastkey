@@ -7,4 +7,4 @@ export const operator = {
 }
 
 /** When the privacy notice last changed. */
-export const privacyUpdated = '5 December 2026'
+export const privacyUpdated = '21 December 2026'
