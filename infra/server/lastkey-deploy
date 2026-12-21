@@ -3,8 +3,9 @@
 #
 #   ssh deploy@<server> deploy <commit> < release.tar.gz
 #       Unpacks the release (gamenode and web/) into releases/<commit>,
-#       switches to it, restarts the game node and waits until it answers.
-#       If it doesn't, switches back to the release that was running.
+#       and switches to it once it runs. Games being played finish on the
+#       release they started on. If the new one doesn't start, the one that
+#       was running carries on.
 #   ssh deploy@<server> rollback
 #       Switches to the newest release other than the current one: after
 #       a deploy, the one it replaced.
@@ -14,8 +15,6 @@
 set -euo pipefail
 
 root=${LASTKEY_ROOT:-/opt/lastkey}
-health=${LASTKEY_HEALTH_URL:-http://127.0.0.1:8080/healthz}
-tries=${LASTKEY_HEALTH_TRIES:-40} # half a second apart
 boot_finished=${LASTKEY_BOOT_FINISHED:-/var/lib/cloud/instance/boot-finished}
 boot_wait=${LASTKEY_BOOT_WAIT:-600} # seconds
 keep=5
@@ -42,33 +41,20 @@ current() { readlink "$root/current" 2>/dev/null | sed 's|^releases/||' || true;
 # Releases from newest to oldest upload.
 releases() { ls -1t "$root/releases"; }
 
-healthy() {
-	for _ in $(seq "$tries"); do
-		curl -fsS --max-time 2 "$health" >/dev/null 2>&1 && return 0
-		sleep 0.5
-	done
-	return 1
-}
-
-switch_to() {
-	ln -sfn "releases/$1" "$root/.current.tmp"
-	mv -Tf "$root/.current.tmp" "$root/current"
-	sudo -n systemctl restart lastkey
-}
-
+# activate switches the server to a release. If it doesn't start, the one
+# that was running carries on.
 activate() {
-	local rel=$1 prev
-	prev=$(current)
-	switch_to "$rel"
-	if healthy; then
-		echo "lastkey-deploy: running $rel"
-		return 0
-	fi
-	if [[ -n $prev && $prev != "$rel" ]]; then
-		switch_to "$prev"
-		healthy && die "$rel didn't start; back on $prev"
-	fi
-	die "$rel didn't start"
+	local rel=$1
+	sudo -n /usr/local/sbin/lastkey-switch "$rel" || return 1
+	ln -sfn "releases/$rel" "$root/.current.tmp"
+	mv -Tf "$root/.current.tmp" "$root/current"
+	echo "lastkey-deploy: running $rel"
+}
+
+not_started() {
+	local cur
+	cur=$(current)
+	die "$1 didn't start${cur:+; still on $cur}"
 }
 
 prune() {
@@ -94,7 +80,10 @@ deploy() {
 	rm -rf "${root:?}/releases/$rel"
 	mv "$tmp" "$root/releases/$rel"
 	trap - EXIT
-	activate "$rel"
+	if ! activate "$rel"; then
+		[[ $rel == "$(current)" ]] || rm -rf "${root:?}/releases/$rel" # or a rollback would pick it
+		not_started "$rel"
+	fi
 	prune
 }
 
@@ -103,7 +92,7 @@ rollback() {
 	cur=$(current)
 	prev=$(releases | grep -vxF -- "$cur" | head -n 1 || true)
 	[[ -n $prev ]] || die "no earlier release to go back to"
-	activate "$prev"
+	activate "$prev" || not_started "$prev"
 }
 
 set -f

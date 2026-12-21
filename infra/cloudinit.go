@@ -77,10 +77,11 @@ func (s Server) CloudConfig() (string, error) {
 		WriteFiles: []file{
 			{Path: "/etc/lastkey/env", Permissions: "0600", Content: env},
 			{Path: "/etc/lastkey/Caddyfile", Permissions: "0644", Content: caddyfile},
-			{Path: "/etc/systemd/system/lastkey.service", Permissions: "0644", Content: read("server/lastkey.service")},
+			{Path: "/etc/systemd/system/lastkey@.service", Permissions: "0644", Content: read("server/lastkey@.service")},
 			{Path: "/usr/local/bin/lastkey-deploy", Permissions: "0755", Content: read("server/lastkey-deploy")},
+			{Path: "/usr/local/sbin/lastkey-switch", Permissions: "0755", Content: read("server/lastkey-switch")},
 			{Path: "/etc/sudoers.d/lastkey-deploy", Permissions: "0440",
-				Content: "deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart lastkey\n"},
+				Content: "deploy ALL=(root) NOPASSWD: /usr/local/sbin/lastkey-switch\n"},
 			{Path: "/usr/local/sbin/lastkey-setup", Permissions: "0700", Content: read("server/setup.sh")},
 		},
 		RunCmd: []string{"/usr/local/sbin/lastkey-setup"},

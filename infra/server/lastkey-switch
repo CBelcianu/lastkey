@@ -1,0 +1,39 @@
+#!/bin/bash
+# Switches the game node to a release that lastkey-deploy has unpacked, with
+# no moment when the game is down. The deploy user may run this as root.
+#
+#   lastkey-switch <commit>
+#
+# Each release runs as its own service, lastkey@<commit>. The new one starts
+# next to the old one, on the same port. Once it takes connections, the old
+# one is told to stop, which it does after finishing the games being played
+# on it (see -handoff in server/cmd/gamenode). If the new one doesn't start,
+# the old one just carries on.
+set -euo pipefail
+
+rel=${1:-}
+if [[ $# -ne 1 || ! $rel =~ ^[0-9a-f]{7,40}$ ]]; then
+	echo "usage: lastkey-switch <commit>" >&2
+	exit 2
+fi
+unit=lastkey@$rel.service
+
+# Going back to a release that is still finishing its games: cut them short,
+# so that it can start again now. A second signal makes it stop at once.
+if [[ $(systemctl show -P ActiveState "$unit") == deactivating ]]; then
+	systemctl kill --kill-whom=main --signal=TERM "$unit"
+fi
+
+# Returns once the game node takes connections, or has failed to start.
+if ! systemctl start "$unit"; then
+	systemctl stop "$unit" # or it would keep trying
+	systemctl reset-failed "$unit" 2>/dev/null || true
+	exit 1
+fi
+systemctl enable --quiet "$unit" # start it when the server boots
+
+for other in $(systemctl list-units --all --plain --no-legend 'lastkey@*.service' | awk '{print $1}'); do
+	[[ $other == "$unit" ]] && continue
+	systemctl disable --quiet "$other"
+	systemctl stop --no-block "$other"
+done

@@ -1,17 +1,21 @@
 [Unit]
-Description=LastKey game node
+# One service per release: %i is its commit. lastkey-switch starts and stops
+# them.
+Description=LastKey game node, release %i
 After=network-online.target
 Wants=network-online.target
-# Nothing to run until the first deploy; lastkey-deploy starts it.
-ConditionPathExists=/opt/lastkey/current/gamenode
 
 [Service]
+Type=notify
 User=lastkey
 Group=lastkey
 EnvironmentFile=/etc/lastkey/env
-ExecStart=/opt/lastkey/current/gamenode -addr 127.0.0.1:8080 -static /opt/lastkey/current/web
+ExecStart=/opt/lastkey/releases/%i/gamenode -addr 127.0.0.1:8080 -static /opt/lastkey/releases/%i/web -handoff 5m
 Restart=always
 RestartSec=2
+# Longer than -handoff, plus the time to save the last games. The longest
+# quick-play game takes under four minutes.
+TimeoutStopSec=6min
 # One file descriptor per connected player.
 LimitNOFILE=65536
 

@@ -61,9 +61,10 @@ func TestServerSetup(t *testing.T) {
 		t.Error("the secrets must be readable by root only (systemd reads them before dropping privileges)")
 	}
 	for path, perm := range map[string]string{
-		"/usr/local/bin/lastkey-deploy": "0755",
-		"/etc/sudoers.d/lastkey-deploy": "0440",
-		"/usr/local/sbin/lastkey-setup": "0700",
+		"/usr/local/bin/lastkey-deploy":  "0755",
+		"/etc/sudoers.d/lastkey-deploy":  "0440",
+		"/usr/local/sbin/lastkey-switch": "0755",
+		"/usr/local/sbin/lastkey-setup":  "0700",
 	} {
 		if files[path].Permissions != perm {
 			t.Errorf("%s: permissions %q, want %s", path, files[path].Permissions, perm)
@@ -129,7 +130,7 @@ func TestRejectsBadInput(t *testing.T) {
 }
 
 func TestScriptsParse(t *testing.T) {
-	for _, name := range []string{"server/setup.sh", "server/lastkey-deploy"} {
+	for _, name := range []string{"server/setup.sh", "server/lastkey-deploy", "server/lastkey-switch"} {
 		if out, err := exec.Command("bash", "-n", name).CombinedOutput(); err != nil {
 			t.Errorf("%s: %v\n%s", name, err, out)
 		}

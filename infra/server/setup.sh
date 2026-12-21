@@ -18,4 +18,3 @@ systemctl restart caddy
 install -d -o deploy -g deploy -m 0755 /opt/lastkey /opt/lastkey/releases
 visudo -cf /etc/sudoers.d/lastkey-deploy
 systemctl daemon-reload
-systemctl enable lastkey # starts after the first deploy

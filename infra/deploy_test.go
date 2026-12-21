@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,15 +14,14 @@ import (
 )
 
 // deployTarget is a fake server for server/lastkey-deploy: a release
-// directory, a sudo that only records the restart, and a health check that
-// passes when the current release says it is healthy.
+// directory, and a sudo that only records the switch, which works when the
+// release says it is healthy.
 type deployTarget struct {
 	t        *testing.T
 	root     string
 	bin      string
 	booted   string // exists once the first boot has finished
-	health   string
-	restarts string
+	switches string
 }
 
 func newDeployTarget(t *testing.T) *deployTarget {
@@ -36,18 +33,11 @@ func newDeployTarget(t *testing.T) *deployTarget {
 	if err := os.WriteFile(d.booted, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d.restarts = filepath.Join(d.bin, "restarts")
-	sudo := "#!/bin/sh\necho \"$*\" >> " + d.restarts + "\n"
+	d.switches = filepath.Join(d.bin, "switches")
+	sudo := "#!/bin/sh\necho \"$*\" >> " + d.switches + "\ngrep -qx ok " + d.root + "/releases/$3/health\n"
 	if err := os.WriteFile(filepath.Join(d.bin, "sudo"), []byte(sudo), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if b, _ := os.ReadFile(filepath.Join(d.root, "current", "health")); string(b) != "ok" {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	d.health = srv.URL
 	return d
 }
 
@@ -58,8 +48,6 @@ func (d *deployTarget) run(command string, stdin []byte) (string, error) {
 		"PATH="+d.bin+":"+os.Getenv("PATH"),
 		"SSH_ORIGINAL_COMMAND="+command,
 		"LASTKEY_ROOT="+d.root,
-		"LASTKEY_HEALTH_URL="+d.health,
-		"LASTKEY_HEALTH_TRIES=2",
 		"LASTKEY_BOOT_FINISHED="+d.booted,
 		"LASTKEY_BOOT_WAIT=3",
 	)
@@ -77,10 +65,10 @@ func (d *deployTarget) current() string {
 	return strings.TrimPrefix(link, "releases/")
 }
 
-func (d *deployTarget) restartCount() int {
-	b, _ := os.ReadFile(d.restarts)
+func (d *deployTarget) switchCount() int {
+	b, _ := os.ReadFile(d.switches)
 	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if l != "" && l != "-n systemctl restart lastkey" {
+		if l != "" && !strings.HasPrefix(l, "-n /usr/local/sbin/lastkey-switch ") {
 			d.t.Fatalf("sudo ran %q", l)
 		}
 	}
@@ -118,8 +106,8 @@ func TestDeployAndRollBack(t *testing.T) {
 	if out, err := d.deploy(commit(1), true); err != nil {
 		t.Fatalf("first deploy: %v\n%s", err, out)
 	}
-	if d.current() != commit(1) || d.restartCount() != 1 {
-		t.Fatalf("current %s after %d restarts", d.current(), d.restartCount())
+	if d.current() != commit(1) || d.switchCount() != 1 {
+		t.Fatalf("current %s after %d switches", d.current(), d.switchCount())
 	}
 	if out, err := d.deploy(commit(2), true); err != nil {
 		t.Fatalf("second deploy: %v\n%s", err, out)
@@ -132,7 +120,7 @@ func TestDeployAndRollBack(t *testing.T) {
 	}
 }
 
-func TestABrokenReleaseIsRolledBack(t *testing.T) {
+func TestABrokenReleaseChangesNothing(t *testing.T) {
 	d := newDeployTarget(t)
 	d.deploy(commit(1), true)
 	out, err := d.deploy(commit(2), false)
@@ -142,11 +130,11 @@ func TestABrokenReleaseIsRolledBack(t *testing.T) {
 	if d.current() != commit(1) {
 		t.Fatalf("current is %s, want the previous release", d.current())
 	}
-	if !strings.Contains(out, "back on "+commit(1)) {
+	if !strings.Contains(out, "still on "+commit(1)) {
 		t.Errorf("output: %s", out)
 	}
-	if d.restartCount() != 3 {
-		t.Errorf("%d restarts, want 3 (deploy, broken deploy, back)", d.restartCount())
+	if out, err := d.run("rollback", nil); err == nil {
+		t.Errorf("rolled back to the release that didn't start: %s", out)
 	}
 }
 
@@ -186,8 +174,8 @@ func TestDeployRejectsBadRequests(t *testing.T) {
 		t.Error("empty release accepted")
 	}
 	entries, _ := os.ReadDir(filepath.Join(d.root, "releases"))
-	if len(entries) != 0 || d.restartCount() != 0 {
-		t.Errorf("rejected requests left %d releases and %d restarts", len(entries), d.restartCount())
+	if len(entries) != 0 || d.switchCount() != 0 {
+		t.Errorf("rejected requests left %d releases and %d switches", len(entries), d.switchCount())
 	}
 }
 
