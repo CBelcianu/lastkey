@@ -147,7 +147,7 @@ func TestJoiningAMatchElsewhereEndsAPractice(t *testing.T) {
 
 	other := NewClient()
 	other.UserID = 7
-	if _, err := hub.Join(other, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil {
+	if _, err := hub.Join(other, protocol.ModeQuick, "", Entrant{Name: "ada"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.KickReason(); got != ErrPlayingElsewhere.Error() {

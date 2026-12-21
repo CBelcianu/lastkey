@@ -178,9 +178,10 @@ func (s *Server) join(ctx context.Context, c *game.Client, username string, m pr
 	if m.Mode == protocol.ModePractice {
 		return s.Hub.Practice(c, int(m.Seconds), m.Touch)
 	}
-	who := s.entrant(ctx, c, username, m.Name)
+	code := strings.ToUpper(m.Code)
+	who := s.entrant(ctx, c, username, m.Name, s.Hub.ModeOf(m.Mode, m.Game, code))
 	who.Touch = m.Touch
-	room, err := s.Hub.Join(c, m.Mode, who, strings.ToUpper(m.Code))
+	room, err := s.Hub.Join(c, m.Mode, m.Game, who, code)
 	if err != nil {
 		return nil, err
 	}
@@ -188,16 +189,16 @@ func (s *Server) join(ctx context.Context, c *game.Client, username string, m pr
 }
 
 // entrant is how c shows in a room: a signed-in player under their
-// username, with their rating in the hub's mode; a guest under the name
+// username, with their rating in the game mode; a guest under the name
 // they asked for.
-func (s *Server) entrant(ctx context.Context, c *game.Client, username, asked string) game.Entrant {
+func (s *Server) entrant(ctx context.Context, c *game.Client, username, asked, gameMode string) game.Entrant {
 	if c.UserID == 0 {
 		return game.Entrant{Name: cleanName(asked)}
 	}
 	e := game.Entrant{Name: username}
 	if s.Rating != nil {
 		ctx, cancel := context.WithTimeout(ctx, ratingWait)
-		e.Rating, e.Provisional = s.Rating(ctx, c.UserID, s.Hub.Mode())
+		e.Rating, e.Provisional = s.Rating(ctx, c.UserID, gameMode)
 		cancel()
 	}
 	return e

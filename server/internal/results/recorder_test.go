@@ -304,6 +304,45 @@ func TestANewModePlugsIn(t *testing.T) {
 	}
 }
 
+// Two accounts could trade wins in 1v1, so only a few matches a day between
+// the same two are rated.
+func TestRepeatedDuelsStopBeingRated(t *testing.T) {
+	pool := dbtest.New(t)
+	ada, bob, cy := newUser(t, pool, "ada"), newUser(t, pool, "bob"), newUser(t, pool, "cy")
+	rated := func(res game.Result) bool {
+		record(pool, res)
+		return count(t, pool, "SELECT count(*) FROM games WHERE id = $1 AND rated", res.GameID) == 1
+	}
+	record(pool, result("royale", true, ada, bob)) // another mode: not counted
+	for i := range 5 {
+		if !rated(result("duel", true, ada, bob)) {
+			t.Fatalf("match %d wasn't rated", i+1)
+		}
+	}
+	before, _ := ratingOf(t, pool, ada, "duel")
+	if rated(result("duel", true, bob, ada)) {
+		t.Error("a sixth match in a day was rated, whoever wins")
+	}
+	if after, _ := ratingOf(t, pool, ada, "duel"); after.games != 5 || after.display != before.display {
+		t.Errorf("the unrated match changed the rating from %+v to %+v", before, after)
+	}
+	if n := count(t, pool, "SELECT count(*) FROM games WHERE mode = 'duel'"); n != 6 {
+		t.Errorf("%d matches saved, want 6", n)
+	}
+	if !rated(result("duel", true, ada, cy)) {
+		t.Error("a match against someone else wasn't rated")
+	}
+	if !rated(result("royale", true, ada, bob)) {
+		t.Error("a battle royale wasn't rated")
+	}
+	tomorrow := result("duel", true, ada, bob)
+	tomorrow.EndedAt = time.Now().Add(25 * time.Hour)
+	tomorrow.GameID = game.NewGameID(tomorrow.EndedAt)
+	if !rated(tomorrow) {
+		t.Error("a match the next day wasn't rated")
+	}
+}
+
 // Two game nodes saving games with the same players at the same time.
 func TestConcurrentGamesWithOverlappingPlayers(t *testing.T) {
 	pool := dbtest.New(t)

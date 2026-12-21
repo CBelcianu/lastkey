@@ -3,7 +3,9 @@ package results
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
+	"time"
 
 	"github.com/CBelcianu/lastkey/server/internal/game"
 	"github.com/CBelcianu/lastkey/server/internal/rating"
@@ -113,6 +115,15 @@ func (r *Recorder) rate(ctx context.Context, tx pgx.Tx, res game.Result, mode ra
 	if len(cur) < mode.MinRatedPlayers {
 		return false, nil
 	}
+	if mode.MaxRepeats > 0 {
+		n, err := ratedAmong(ctx, tx, mode.ID, slices.Collect(maps.Keys(cur)), res.EndedAt.Add(-repeatWindow))
+		if err != nil {
+			return false, err
+		}
+		if n >= mode.MaxRepeats {
+			return false, nil
+		}
+	}
 
 	standings := make([]rating.Standing, len(res.Placements))
 	for i, p := range res.Placements {
@@ -146,6 +157,20 @@ func (r *Recorder) rate(ctx context.Context, tx pgx.Tx, res game.Result, mode ra
 		seats[i] = seat{before: c.state, after: after[i], displayBefore: &dBefore, displayAfter: &dAfter, provisional: provisional}
 	}
 	return true, nil
+}
+
+// ratedAmong counts the mode's rated games since a time in which all of ids
+// played.
+func ratedAmong(ctx context.Context, tx pgx.Tx, mode string, ids []int64, since time.Time) (n int, err error) {
+	// Game IDs begin with their time, so the index on (user_id, game_id)
+	// finds the recent ones without reading a player's whole history.
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM (
+			SELECT game_id FROM game_players
+			WHERE user_id = ANY($1) AND game_id >= $2
+			GROUP BY game_id HAVING count(*) = cardinality($1::bigint[])
+		) together JOIN games g ON g.id = together.game_id
+		WHERE g.mode = $3 AND g.rated`, ids, game.NewGameID(since), mode).Scan(&n)
+	return n, err
 }
 
 type flagJSON struct {

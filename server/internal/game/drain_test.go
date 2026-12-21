@@ -43,7 +43,7 @@ func waitMoved(t *testing.T, c *Client) {
 func joinHub(t *testing.T, hub *Hub, mode byte, code string) (*Client, *Room) {
 	t.Helper()
 	c := NewClient()
-	room, err := hub.Join(c, mode, Entrant{Name: "p"}, code)
+	room, err := hub.Join(c, mode, "", Entrant{Name: "p"}, code)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestDrainMovesLobbiesAndRefusesJoins(t *testing.T) {
 	waitMoved(t, private)
 
 	for _, mode := range []byte{protocol.ModeQuick, protocol.ModeCreate, protocol.ModeJoin} {
-		if _, err := hub.Join(NewClient(), mode, Entrant{}, room.Code); !errors.Is(err, ErrMoved) {
+		if _, err := hub.Join(NewClient(), mode, "", Entrant{}, room.Code); !errors.Is(err, ErrMoved) {
 			t.Errorf("join mode %d while draining: %v", mode, err)
 		}
 	}

@@ -9,6 +9,7 @@
 package rating
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -61,6 +62,12 @@ type Mode struct {
 	Name            string // "Battle royale", for the UI
 	Model           Model
 	MinRatedPlayers int // a game needs this many signed-in players to be rated
+
+	// MaxRepeats limits how many games among the same signed-in players are
+	// rated per day, against trading wins. 0 is no limit.
+	MaxRepeats int
+
+	Order int // where the mode is listed, lowest first
 }
 
 var registry struct {
@@ -100,7 +107,7 @@ func Lookup(id string) (Mode, bool) {
 	return m, ok
 }
 
-// All returns every registered mode, ordered by ID.
+// All returns every registered mode, in their Order, then by ID.
 func All() []Mode {
 	registry.RLock()
 	defer registry.RUnlock()
@@ -108,7 +115,7 @@ func All() []Mode {
 	for _, m := range registry.modes {
 		out = append(out, m)
 	}
-	slices.SortFunc(out, func(a, b Mode) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b Mode) int { return cmp.Or(cmp.Compare(a.Order, b.Order), strings.Compare(a.ID, b.ID)) })
 	return out
 }
 

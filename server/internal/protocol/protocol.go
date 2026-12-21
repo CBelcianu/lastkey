@@ -72,22 +72,23 @@ func payload(frame []byte, typ byte) *reader {
 // Client -> server
 
 // Join asks to enter a room, or to start a practice run.
-// Layout: [u8 mode][str8 name][str8 code][u8 flags][u8 seconds],
-// flags: JoinTouch. Clients from before flags or seconds existed leave the
-// trailing bytes out.
+// Layout: [u8 mode][str8 name][str8 code][u8 flags][u8 seconds][str8 game],
+// flags: JoinTouch. Older clients leave out the trailing fields that didn't
+// exist yet.
 type Join struct {
 	Mode    byte // ModeQuick, ModeCreate, ModeJoin or ModePractice
 	Name    string
 	Code    string // room code, for ModeJoin
 	Touch   bool   // the player types on a touch screen's keyboard
 	Seconds uint8  // the run's length, for ModePractice
+	Game    string // game mode ID, for ModeQuick and ModeCreate; "" is the default
 }
 
 // Join flags.
 const JoinTouch = 1 << 0
 
 func (m Join) Encode() []byte {
-	w := newWriter(CJoin, 5+len(m.Name)+len(m.Code))
+	w := newWriter(CJoin, 7+len(m.Name)+len(m.Code)+len(m.Game))
 	w.u8(m.Mode)
 	w.str8(m.Name)
 	w.str8(m.Code)
@@ -97,6 +98,7 @@ func (m Join) Encode() []byte {
 	}
 	w.u8(f)
 	w.u8(m.Seconds)
+	w.str8(m.Game)
 	return w.b
 }
 
@@ -108,6 +110,9 @@ func DecodeJoin(frame []byte) (Join, bool) {
 	}
 	if r.more() {
 		m.Seconds = r.u8()
+	}
+	if r.more() {
+		m.Game = r.str8()
 	}
 	return m, r.ok()
 }
@@ -169,24 +174,29 @@ func DecodePing(frame []byte) (Ping, bool) {
 // ---------------------------------------------------------------------------
 // Server -> client
 
-// Welcome confirms a join. Layout: [u8 yourId][str8 code][u8 maxPlayers].
+// Welcome confirms a join.
+// Layout: [u8 yourId][str8 code][u8 maxPlayers][str8 game][u8 roundsToWin].
 type Welcome struct {
-	You        uint8
-	Code       string
-	MaxPlayers uint8
+	You         uint8
+	Code        string
+	MaxPlayers  uint8
+	Game        string // game mode ID, e.g. "royale"
+	RoundsToWin uint8  // 0: players are eliminated each round instead
 }
 
 func (m Welcome) Encode() []byte {
-	w := newWriter(SWelcome, 4+len(m.Code))
+	w := newWriter(SWelcome, 6+len(m.Code)+len(m.Game))
 	w.u8(m.You)
 	w.str8(m.Code)
 	w.u8(m.MaxPlayers)
+	w.str8(m.Game)
+	w.u8(m.RoundsToWin)
 	return w.b
 }
 
 func DecodeWelcome(frame []byte) (Welcome, bool) {
 	r := payload(frame, SWelcome)
-	m := Welcome{You: r.u8(), Code: r.str8(), MaxPlayers: r.u8()}
+	m := Welcome{You: r.u8(), Code: r.str8(), MaxPlayers: r.u8(), Game: r.str8(), RoundsToWin: r.u8()}
 	return m, r.ok()
 }
 
@@ -332,7 +342,8 @@ func DecodeProgress(frame []byte) (Progress, bool) {
 }
 
 // RoundEnd is the final standing of a round and who was eliminated.
-// Layout: [u8 round][u8 n] n x ([u8 id][u16 progress][u16 wpm][u8 eliminated]).
+// Layout: [u8 round][u8 n] n x ([u8 id][u16 progress][u16 wpm][u8 eliminated])
+// n x [u8 points]. The points come last because older clients ignore them.
 type RoundEnd struct {
 	Round   uint8
 	Players []RoundResult
@@ -343,10 +354,11 @@ type RoundResult struct {
 	Progress   uint16
 	WPM        uint16
 	Eliminated bool
+	Points     uint8 // rounds won so far, in a mode with RoundsToWin
 }
 
 func (m RoundEnd) Encode() []byte {
-	w := newWriter(SRoundEnd, 3+len(m.Players)*6)
+	w := newWriter(SRoundEnd, 3+len(m.Players)*7)
 	w.u8(m.Round)
 	w.u8(uint8(len(m.Players)))
 	for _, p := range m.Players {
@@ -354,6 +366,9 @@ func (m RoundEnd) Encode() []byte {
 		w.u16(p.Progress)
 		w.u16(p.WPM)
 		w.bool(p.Eliminated)
+	}
+	for _, p := range m.Players {
+		w.u8(p.Points)
 	}
 	return w.b
 }
@@ -364,6 +379,9 @@ func DecodeRoundEnd(frame []byte) (RoundEnd, bool) {
 	m.Players = make([]RoundResult, r.u8())
 	for i := range m.Players {
 		m.Players[i] = RoundResult{ID: r.u8(), Progress: r.u16(), WPM: r.u16(), Eliminated: r.bool()}
+	}
+	for i := range m.Players {
+		m.Players[i].Points = r.u8()
 	}
 	return m, r.ok()
 }

@@ -65,7 +65,7 @@ func TestBattleRoyaleEliminatesSlowestUntilOneRemains(t *testing.T) {
 	resultSeen := make(chan struct{})
 	hub.OnResult = func(r Result) { gotResult = r; close(resultSeen) }
 
-	room := hub.quickRoom()
+	room := hub.quickRoom(hub.cfg)
 	for i := 0; i < 5; i++ {
 		c := NewClient()
 		c.UserID = int64(100 + i)
@@ -130,7 +130,7 @@ func TestLeavingMidGameEndsItForTheLastPlayer(t *testing.T) {
 	cfg.RoundDuration = time.Hour
 	hub := NewHub(cfg)
 	results := make(chan []uint8, 2)
-	room := hub.quickRoom()
+	room := hub.quickRoom(hub.cfg)
 	a, b := NewClient(), NewClient()
 	bot(t, room, a, 0, results)
 	room.Join(a, Entrant{Name: "a"})
@@ -165,7 +165,7 @@ func waitFor(t *testing.T, c *Client, typ byte) []byte {
 
 func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 	hub := NewHub(fastConfig(16))
-	room := hub.createRoom()
+	room := hub.createRoom(hub.cfg)
 	host, guest, quitter := NewClient(), NewClient(), NewClient()
 	room.Join(host, Entrant{Name: "host"})
 	room.Join(guest, Entrant{Name: "guest"})
@@ -205,43 +205,43 @@ func TestPrivateRoomReturnsToLobbyForARematch(t *testing.T) {
 
 func TestQuickRoomStopsAcceptingWhenFull(t *testing.T) {
 	hub := NewHub(fastConfig(2))
-	r1 := hub.quickRoom()
+	r1 := hub.quickRoom(hub.cfg)
 	r1.Join(NewClient(), Entrant{Name: "a"})
 	r1.Join(NewClient(), Entrant{Name: "b"})
 	if _, err := r1.Join(NewClient(), Entrant{Name: "c"}); err != ErrStarted {
 		t.Fatalf("third join err = %v, want ErrStarted", err)
 	}
-	if r2 := hub.quickRoom(); r2 == r1 {
+	if r2 := hub.quickRoom(hub.cfg); r2 == r1 {
 		t.Fatal("hub routed to a started room")
 	}
 }
 
 func TestHubJoinMovesOnFromAFullQuickRoom(t *testing.T) {
 	hub := NewHub(fastConfig(2))
-	r1, err1 := hub.Join(NewClient(), protocol.ModeQuick, Entrant{Name: "a"}, "")
-	r2, err2 := hub.Join(NewClient(), protocol.ModeQuick, Entrant{Name: "b"}, "")
+	r1, err1 := hub.Join(NewClient(), protocol.ModeQuick, "", Entrant{Name: "a"}, "")
+	r2, err2 := hub.Join(NewClient(), protocol.ModeQuick, "", Entrant{Name: "b"}, "")
 	if err1 != nil || err2 != nil || r1 != r2 {
 		t.Fatalf("first two players: rooms %p %p, errors %v %v", r1, r2, err1, err2)
 	}
 	// r1 is full and starting; the next player gets a fresh lobby.
-	if r3, err := hub.Join(NewClient(), protocol.ModeQuick, Entrant{Name: "c"}, ""); err != nil || r3 == r1 {
+	if r3, err := hub.Join(NewClient(), protocol.ModeQuick, "", Entrant{Name: "c"}, ""); err != nil || r3 == r1 {
 		t.Fatalf("third player: room %p (full room %p), err %v", r3, r1, err)
 	}
 }
 
 func TestHubJoinPrivateRoomsByCode(t *testing.T) {
 	hub := NewHub(fastConfig(4))
-	room, err := hub.Join(NewClient(), protocol.ModeCreate, Entrant{Name: "host"}, "")
+	room, err := hub.Join(NewClient(), protocol.ModeCreate, "", Entrant{Name: "host"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := hub.Join(NewClient(), protocol.ModeJoin, Entrant{Name: "guest"}, room.Code); err != nil || got != room {
+	if got, err := hub.Join(NewClient(), protocol.ModeJoin, "", Entrant{Name: "guest"}, room.Code); err != nil || got != room {
 		t.Fatalf("join by code: room %p, want %p, err %v", got, room, err)
 	}
-	if _, err := hub.Join(NewClient(), protocol.ModeJoin, Entrant{Name: "lost"}, "NOPE"); err != ErrRoomNotFound {
+	if _, err := hub.Join(NewClient(), protocol.ModeJoin, "", Entrant{Name: "lost"}, "NOPE"); err != ErrRoomNotFound {
 		t.Fatalf("unknown code: err %v, want ErrRoomNotFound", err)
 	}
-	if _, err := hub.Join(NewClient(), 99, Entrant{Name: "x"}, ""); err != ErrBadJoinMode {
+	if _, err := hub.Join(NewClient(), 99, "", Entrant{Name: "x"}, ""); err != ErrBadJoinMode {
 		t.Fatalf("bad mode: err %v, want ErrBadJoinMode", err)
 	}
 }
@@ -250,7 +250,7 @@ func TestLobbyShowsWhoIsSignedInTheirRatingAndPhones(t *testing.T) {
 	hub := NewHub(fastConfig(4))
 	ada := NewClient()
 	ada.UserID = 7
-	room, err := hub.Join(ada, protocol.ModeCreate, Entrant{Name: "ada", Rating: 1612, Provisional: true}, "")
+	room, err := hub.Join(ada, protocol.ModeCreate, "", Entrant{Name: "ada", Rating: 1612, Provisional: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,16 +454,16 @@ func TestResultCarriesAntiCheatFlags(t *testing.T) {
 
 func TestSignedInPlayerIsInOneGameAtATime(t *testing.T) {
 	hub := NewHub(fastConfig(4))
-	room, _ := hub.Join(NewClient(), protocol.ModeQuick, Entrant{Name: "guest"}, "")
+	room, _ := hub.Join(NewClient(), protocol.ModeQuick, "", Entrant{Name: "guest"}, "")
 	first := NewClient()
 	first.UserID = 7
-	if _, err := hub.Join(first, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil {
+	if _, err := hub.Join(first, protocol.ModeQuick, "", Entrant{Name: "ada"}, ""); err != nil {
 		t.Fatal(err)
 	}
 
 	second := NewClient() // the same account in another tab
 	second.UserID = 7
-	if got, err := hub.Join(second, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil || got != room {
+	if got, err := hub.Join(second, protocol.ModeQuick, "", Entrant{Name: "ada"}, ""); err != nil || got != room {
 		t.Fatalf("second tab: room %p (want %p), err %v", got, room, err)
 	}
 	select {
@@ -484,8 +484,8 @@ func TestSignedInPlayerIsInOneGameAtATime(t *testing.T) {
 
 	// Guests are never kicked for sharing a room.
 	g1, g2 := NewClient(), NewClient()
-	hub.Join(g1, protocol.ModeQuick, Entrant{Name: "g"}, "")
-	hub.Join(g2, protocol.ModeQuick, Entrant{Name: "g"}, "")
+	hub.Join(g1, protocol.ModeQuick, "", Entrant{Name: "g"}, "")
+	hub.Join(g2, protocol.ModeQuick, "", Entrant{Name: "g"}, "")
 	if g1.KickReason() != "" || g2.KickReason() != "" {
 		t.Fatal("a guest was kicked")
 	}
@@ -495,12 +495,12 @@ func TestLeavingFreesTheAccountToPlayElsewhere(t *testing.T) {
 	hub := NewHub(fastConfig(4))
 	first := NewClient()
 	first.UserID = 7
-	room, _ := hub.Join(first, protocol.ModeCreate, Entrant{Name: "ada"}, "")
+	room, _ := hub.Join(first, protocol.ModeCreate, "", Entrant{Name: "ada"}, "")
 	hub.Leave(first, room)
 
 	second := NewClient()
 	second.UserID = 7
-	if _, err := hub.Join(second, protocol.ModeQuick, Entrant{Name: "ada"}, ""); err != nil {
+	if _, err := hub.Join(second, protocol.ModeQuick, "", Entrant{Name: "ada"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if first.KickReason() != "" {
@@ -517,7 +517,7 @@ func TestSimultaneousJoinsLeaveTheAccountInOneGame(t *testing.T) {
 			clients[i] = NewClient()
 			clients[i].UserID = 7
 			go func(c *Client, mode byte) {
-				_, err := hub.Join(c, mode, Entrant{Name: "ada"}, "")
+				_, err := hub.Join(c, mode, "", Entrant{Name: "ada"}, "")
 				errs <- err
 			}(clients[i], []byte{protocol.ModeQuick, protocol.ModeCreate}[i%2])
 		}

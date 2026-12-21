@@ -30,7 +30,7 @@ func roundTrip[T any](t *testing.T, m interface{ Encode() []byte }, decode func(
 func TestMessagesRoundTrip(t *testing.T) {
 	roundTrip(t, Keys{{DtMs: 120, Char: 'a'}, {DtMs: 0, Char: Backspace}}, DecodeKeys)
 	roundTrip(t, Ping(0xDEADBEEF), DecodePing)
-	roundTrip(t, Welcome{You: 3, Code: "XYZWV", MaxPlayers: 16}, DecodeWelcome)
+	roundTrip(t, Welcome{You: 3, Code: "XYZWV", MaxPlayers: 2, Game: "duel", RoundsToWin: 2}, DecodeWelcome)
 	roundTrip(t, Lobby{Host: NoHost, Players: []LobbyPlayer{
 		{ID: 0, Name: "a", Alive: true},
 		{ID: 7, Name: "bob", SignedIn: true, Rating: 1500, Provisional: true, Touch: true},
@@ -38,7 +38,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}}, DecodeLobby)
 	roundTrip(t, RoundStart{Round: 2, Countdown: 3 * time.Second, Duration: 20 * time.Second, Text: "the quick fox"}, DecodeRoundStart)
 	roundTrip(t, Progress{Round: 1, Elapsed: 1234 * time.Millisecond, Players: []PlayerProgress{{0, 40, 87}, {5, 12, 30}}}, DecodeProgress)
-	roundTrip(t, RoundEnd{Round: 4, Players: []RoundResult{{1, 300, 120, false}, {2, 10, 9, true}}}, DecodeRoundEnd)
+	roundTrip(t, RoundEnd{Round: 4, Players: []RoundResult{{1, 300, 120, false, 2}, {2, 10, 9, true, 1}}}, DecodeRoundEnd)
 	roundTrip(t, GameOver{ID: [16]byte{1, 2, 3, 15: 9}, Mode: "royale", Order: []uint8{4, 1, 0}}, DecodeGameOver)
 	roundTrip(t, Error("room not found"), DecodeError)
 	roundTrip(t, Pong(42), DecodePong)
@@ -47,12 +47,13 @@ func TestMessagesRoundTrip(t *testing.T) {
 	roundTrip(t, PracticeEnd{WPM: 97, Accuracy: 9650, Correct: 245, Typed: 260}, DecodePracticeEnd)
 }
 
-// Join's flags and seconds bytes are optional, so it is tested apart from
+// Join's fields after the code are optional, so it is tested apart from
 // the other messages: a Join without them is valid, not truncated.
 func TestJoinRoundTripAndOlderClients(t *testing.T) {
 	for _, m := range []Join{
 		{Mode: ModeJoin, Name: "ada", Code: "ABCDE"},
 		{Mode: ModeQuick, Name: "bob", Touch: true},
+		{Mode: ModeCreate, Name: "bob", Game: "duel"},
 		{Mode: ModePractice, Seconds: 60, Touch: true},
 	} {
 		got, ok := DecodeJoin(m.Encode())
@@ -70,6 +71,10 @@ func TestJoinRoundTripAndOlderClients(t *testing.T) {
 	if got, ok := DecodeJoin(append(old, JoinTouch)); !ok || got != (Join{Mode: ModeJoin, Name: "a", Code: "XY", Touch: true}) {
 		t.Errorf("join without seconds = %+v, %v", got, ok)
 	}
+	// A client from before the game mode.
+	if got, ok := DecodeJoin(append(old, 0, 0)); !ok || got != (Join{Mode: ModeJoin, Name: "a", Code: "XY"}) {
+		t.Errorf("join without a game mode = %+v, %v", got, ok)
+	}
 	// Anything shorter than mode, name and code is truncated.
 	for n := 1; n < len(old); n++ {
 		if _, ok := DecodeJoin(old[:n]); ok {
@@ -86,11 +91,15 @@ func TestWireLayout(t *testing.T) {
 		want []byte
 	}{
 		{"join", Join{Mode: ModeQuick, Name: "ab", Code: ""}.Encode(),
-			[]byte{CJoin, 0, 2, 'a', 'b', 0, 0, 0}},
+			[]byte{CJoin, 0, 2, 'a', 'b', 0, 0, 0, 0}},
+		{"join a mode", Join{Mode: ModeQuick, Game: "d"}.Encode(),
+			[]byte{CJoin, 0, 0, 0, 0, 0, 1, 'd'}},
+		{"welcome", Welcome{You: 1, Code: "B", MaxPlayers: 2, Game: "d", RoundsToWin: 3}.Encode(),
+			[]byte{SWelcome, 1, 1, 'B', 2, 1, 'd', 3}},
 		{"join on a touch screen", Join{Mode: ModeJoin, Name: "a", Code: "B", Touch: true}.Encode(),
-			[]byte{CJoin, 2, 1, 'a', 1, 'B', 1, 0}},
+			[]byte{CJoin, 2, 1, 'a', 1, 'B', 1, 0, 0}},
 		{"practice join", Join{Mode: ModePractice, Seconds: 30}.Encode(),
-			[]byte{CJoin, 3, 0, 0, 0, 30}},
+			[]byte{CJoin, 3, 0, 0, 0, 30, 0}},
 		{"practice", Practice{Seconds: 15, Text: "ab"}.Encode(),
 			[]byte{SPractice, 15, 2, 0, 'a', 'b'}},
 		{"practice end", PracticeEnd{WPM: 0x0102, Accuracy: 0x2710, Correct: 0x0304, Typed: 0x0506}.Encode(),
@@ -99,8 +108,8 @@ func TestWireLayout(t *testing.T) {
 			[]byte{CKeys, 1, 0x02, 0x01, 'x'}},
 		{"progress", Progress{Round: 3, Elapsed: 0x0104 * time.Millisecond, Players: []PlayerProgress{{9, 0x0201, 0x0050}}}.Encode(),
 			[]byte{SProgress, 3, 0x04, 0x01, 1, 9, 0x01, 0x02, 0x50, 0x00}},
-		{"round end", RoundEnd{Round: 1, Players: []RoundResult{{2, 5, 6, true}}}.Encode(),
-			[]byte{SRoundEnd, 1, 1, 2, 5, 0, 6, 0, 1}},
+		{"round end", RoundEnd{Round: 1, Players: []RoundResult{{2, 5, 6, true, 1}, {3, 7, 8, false, 2}}}.Encode(),
+			[]byte{SRoundEnd, 1, 2, 2, 5, 0, 6, 0, 1, 3, 7, 0, 8, 0, 0, 1, 2}},
 		{"lobby", Lobby{Host: 1, Players: []LobbyPlayer{{ID: 4, Name: "z", Alive: true, SignedIn: true, Provisional: true, Rating: 0x05dc}}}.Encode(),
 			[]byte{SLobby, 1, 1, 4, 1, 'z', 0b111, 0xdc, 0x05}},
 		{"lobby, touch screen", Lobby{Host: 1, Players: []LobbyPlayer{{ID: 4, Name: "z", Touch: true}}}.Encode(),

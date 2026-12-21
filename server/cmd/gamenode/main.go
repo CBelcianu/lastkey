@@ -39,10 +39,10 @@ func main() {
 		"finish the games being played for up to this long (0: stop at once)")
 	flag.Parse()
 
-	cfg := game.DefaultConfig()
-	cfg.QuickFillWait = *fillWait
-	cfg.RoundDuration = *roundLen
-	hub := game.NewHub(cfg)
+	royale, duel := game.DefaultConfig(), game.DuelConfig()
+	royale.QuickFillWait = *fillWait
+	royale.RoundDuration, duel.RoundDuration = *roundLen, *roundLen
+	hub := game.NewHub(royale, duel)
 
 	limits := server.NewLimits(server.DefaultLimits())
 	srv := &server.Server{Hub: hub, OriginPatterns: splitList(*origins), Limits: limits}

@@ -184,11 +184,11 @@ func TestModesAndUnavailableDatabase(t *testing.T) {
 
 	var modes []struct{ ID, Name string }
 	get(t, h, "/api/modes", &modes)
-	found := false
+	names := map[string]string{}
 	for _, m := range modes {
-		found = found || (m.ID == "royale" && m.Name == "Battle royale")
+		names[m.ID] = m.Name
 	}
-	if !found {
+	if names["royale"] != "Battle royale" || names["duel"] != "1v1" {
 		t.Fatalf("modes = %+v", modes)
 	}
 

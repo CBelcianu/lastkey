@@ -18,7 +18,8 @@ const codeLen = 5
 // Hub tracks the rooms on this game node and routes players to them.
 // It is only touched when a player joins, never on the per-keystroke path.
 type Hub struct {
-	cfg Config
+	cfg   Config            // the default game mode
+	modes map[string]Config // every game mode, by ID
 
 	// OnResult, if set, is called from the room goroutine when a game ends.
 	// It must not block: hand the result to a queue or channel.
@@ -30,7 +31,7 @@ type Hub struct {
 
 	mu    sync.Mutex
 	rooms map[string]*Room
-	quick *Room // the quick-play lobby currently being filled
+	quick map[string]*Room // the quick-play lobby being filled, per game mode
 
 	// seats holds where each signed-in user plays on this node, so that
 	// they're in one game at a time: two tabs can't play each other.
@@ -45,16 +46,34 @@ type seat struct {
 	play Play // nil while c is still joining
 }
 
-func NewHub(cfg Config) *Hub {
-	return &Hub{cfg: cfg, rooms: make(map[string]*Room), seats: make(map[int64]seat), practices: make(map[*practice]struct{})}
+// NewHub returns a hub for one or more game modes. The first is the default,
+// for clients that don't say which they want.
+func NewHub(cfg Config, more ...Config) *Hub {
+	modes := map[string]Config{cfg.Mode: cfg}
+	for _, m := range more {
+		modes[m.Mode] = m
+	}
+	return &Hub{cfg: cfg, modes: modes, rooms: make(map[string]*Room), quick: make(map[string]*Room), seats: make(map[int64]seat), practices: make(map[*practice]struct{})}
 }
 
-// Mode is the game mode of this hub's rooms, e.g. "royale".
-func (h *Hub) Mode() string { return h.cfg.Mode }
+// ModeOf is the game mode a join with these arguments (see Join) leads to:
+// that of the room with the code, or the one asked for.
+func (h *Hub) ModeOf(mode byte, gameMode, code string) string {
+	if mode == protocol.ModeJoin {
+		if room := h.findRoom(code); room != nil {
+			return room.cfg.Mode
+		}
+	}
+	if gameMode == "" {
+		return h.cfg.Mode
+	}
+	return gameMode
+}
 
 var (
 	ErrRoomNotFound = errors.New("room not found")
 	ErrBadJoinMode  = errors.New("bad join mode")
+	ErrNoGameMode   = errors.New("no such game mode")
 	ErrNoQuickRoom  = errors.New("could not find a game, try again")
 
 	// ErrPlayingElsewhere is the reason given to a signed-in player's
@@ -72,15 +91,16 @@ const quickJoinAttempts = 5
 
 // Join places c in a room as who and returns the room. Quick play picks an
 // open lobby (opening one if needed); create opens a private room with c as
-// host; join enters the private room with the given code. The error's text
-// is meant for the player.
+// host; join enters the private room with the given code. gameMode is what
+// quick play and create play, "" for the default. The error's text is meant
+// for the player.
 //
 // A signed-in user plays one game at a time: if their account is in a room
 // on another connection, that connection leaves it and is kicked. The
 // newest join wins, so a reloaded tab is never locked out by a connection
 // the server hasn't yet noticed is dead.
-func (h *Hub) Join(c *Client, mode byte, who Entrant, code string) (*Room, error) {
-	return seated(h, c, func() (*Room, error) { return h.join(c, mode, who, code) })
+func (h *Hub) Join(c *Client, mode byte, gameMode string, who Entrant, code string) (*Room, error) {
+	return seated(h, c, func() (*Room, error) { return h.join(c, mode, gameMode, who, code) })
 }
 
 // Practice starts a solo practice run of the given length for c, a
@@ -231,12 +251,16 @@ func (h *Hub) freeSeat(c *Client) {
 	}
 }
 
-func (h *Hub) join(c *Client, mode byte, who Entrant, code string) (*Room, error) {
+func (h *Hub) join(c *Client, mode byte, gameMode string, who Entrant, code string) (*Room, error) {
+	cfg, ok := h.modes[h.ModeOf(mode, gameMode, code)]
+	if !ok {
+		return nil, ErrNoGameMode
+	}
 	switch mode {
 	case protocol.ModeQuick:
 		// A lobby can fill or start after quickRoom picks it; pick again.
 		for range quickJoinAttempts {
-			room := h.quickRoom()
+			room := h.quickRoom(cfg)
 			if room == nil {
 				return nil, ErrMoved
 			}
@@ -246,7 +270,7 @@ func (h *Hub) join(c *Client, mode byte, who Entrant, code string) (*Room, error
 		}
 		return nil, ErrNoQuickRoom
 	case protocol.ModeCreate:
-		room := h.createRoom()
+		room := h.createRoom(cfg)
 		if room == nil {
 			return nil, ErrMoved
 		}
@@ -269,29 +293,31 @@ func joinRoom(room *Room, c *Client, who Entrant) (*Room, error) {
 	return room, nil
 }
 
-// quickRoom returns a quick-play lobby that is accepting players, or nil if
+// quickRoom returns cfg's quick-play lobby that is accepting players, or nil if
 // the hub is draining.
-func (h *Hub) quickRoom() *Room {
+func (h *Hub) quickRoom(cfg Config) *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.draining {
 		return nil
 	}
-	if h.quick == nil || !h.quick.accepting.Load() {
-		h.quick = h.newRoomLocked(true)
+	room := h.quick[cfg.Mode]
+	if room == nil || !room.accepting.Load() {
+		room = h.newRoomLocked(cfg, true)
+		h.quick[cfg.Mode] = room
 	}
-	return h.quick
+	return room
 }
 
 // createRoom opens a private lobby; its first player becomes host. It
 // returns nil if the hub is draining.
-func (h *Hub) createRoom() *Room {
+func (h *Hub) createRoom(cfg Config) *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.draining {
 		return nil
 	}
-	return h.newRoomLocked(false)
+	return h.newRoomLocked(cfg, false)
 }
 
 // findRoom returns the room with the given code, or nil.
@@ -301,7 +327,7 @@ func (h *Hub) findRoom(code string) *Room {
 	return h.rooms[code]
 }
 
-func (h *Hub) newRoomLocked(quick bool) *Room {
+func (h *Hub) newRoomLocked(cfg Config, quick bool) *Room {
 	code := make([]byte, codeLen)
 	for {
 		for i := range code {
@@ -311,7 +337,7 @@ func (h *Hub) newRoomLocked(quick bool) *Room {
 			break
 		}
 	}
-	r := newRoom(h, string(code), quick)
+	r := newRoom(h, cfg, string(code), quick)
 	h.rooms[r.Code] = r
 	return r
 }
@@ -322,7 +348,7 @@ func (h *Hub) remove(r *Room) {
 	if h.rooms[r.Code] == r {
 		delete(h.rooms, r.Code)
 	}
-	if h.quick == r {
-		h.quick = nil
+	if h.quick[r.cfg.Mode] == r {
+		delete(h.quick, r.cfg.Mode)
 	}
 }

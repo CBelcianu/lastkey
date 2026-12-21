@@ -2,6 +2,7 @@ package results
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/CBelcianu/lastkey/server/internal/game"
 	"github.com/CBelcianu/lastkey/server/internal/rating"
@@ -15,12 +16,16 @@ import (
 //   - The mode must be registered with the rating package.
 //   - At least the mode's MinRatedPlayers signed-in players, each in the
 //     game once. Accounts deleted since the game ended count as guests.
+//   - Where the mode limits it (MaxRepeats), games among the same signed-in
+//     players stop being rated after that many in repeatWindow.
 //   - Guests take part at the model's initial rating and are never updated.
 //   - Disqualified players and leavers are already placed last or where they
 //     left, so they are rated from their placement. Review flags change
 //     nothing; they are saved with the game.
 //   - A stored rating the model can't read makes the game unrated rather
 //     than failing it.
+
+const repeatWindow = 24 * time.Hour
 
 // mayBeRated reports whether res can count, before looking at the database,
 // and the mode's rating setup if so.

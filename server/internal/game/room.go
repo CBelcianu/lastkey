@@ -16,6 +16,7 @@ type Config struct {
 	Mode           string // game mode ID for ratings and history, e.g. "royale"
 	MaxPlayers     int
 	MinPlayers     int
+	RoundsToWin    int           // first to win this many rounds wins; 0: the slowest are eliminated each round
 	QuickFillWait  time.Duration // quick play: how long a lobby waits for more players
 	Countdown      time.Duration
 	RoundDuration  time.Duration
@@ -29,6 +30,7 @@ type Config struct {
 	AntiCheat      anticheat.Config
 }
 
+// DefaultConfig is battle royale.
 func DefaultConfig() Config {
 	return Config{
 		Mode:           "royale",
@@ -46,6 +48,16 @@ func DefaultConfig() Config {
 		EarlyKeyGrace:  300 * time.Millisecond,
 		AntiCheat:      anticheat.DefaultConfig(),
 	}
+}
+
+// DuelConfig is 1v1: two players, first to win two rounds. A lobby starts
+// as soon as it has both.
+func DuelConfig() Config {
+	cfg := DefaultConfig()
+	cfg.Mode = "duel"
+	cfg.MaxPlayers = 2
+	cfg.RoundsToWin = 2
+	return cfg
 }
 
 // Result is reported once per finished game, for ratings and history.
@@ -146,6 +158,7 @@ type player struct {
 	c           *Client
 	connected   bool
 	alive       bool
+	points      int // rounds won this game, with Config.RoundsToWin
 
 	attempt attempt    // this round's typing
 	limit   keyLimiter // caps keys per second
@@ -188,11 +201,11 @@ type Room struct {
 	progressRows []protocol.PlayerProgress // scratch for broadcastProgress
 }
 
-func newRoom(h *Hub, code string, quick bool) *Room {
+func newRoom(h *Hub, cfg Config, code string, quick bool) *Room {
 	r := &Room{
 		Code:     code,
 		quick:    quick,
-		cfg:      h.cfg,
+		cfg:      cfg,
 		hub:      h,
 		inbox:    make(chan event, 1024),
 		done:     make(chan struct{}),
@@ -319,7 +332,10 @@ func (r *Room) join(c *Client, who Entrant) (uint8, error) {
 		r.hostID = p.id
 	}
 
-	c.Send(protocol.Welcome{You: p.id, Code: r.Code, MaxPlayers: uint8(r.cfg.MaxPlayers)}.Encode())
+	c.Send(protocol.Welcome{
+		You: p.id, Code: r.Code, MaxPlayers: uint8(r.cfg.MaxPlayers),
+		Game: r.cfg.Mode, RoundsToWin: uint8(r.cfg.RoundsToWin),
+	}.Encode())
 	r.broadcastLobby()
 
 	if r.quick {
@@ -447,7 +463,7 @@ func (r *Room) onTimer(now time.Time) {
 func (r *Room) startGame() {
 	r.timer.Stop()
 	for _, p := range r.players {
-		p.flags, p.disqualified, p.rounds = nil, false, nil
+		p.flags, p.disqualified, p.rounds, p.points = nil, false, nil, 0
 	}
 	r.phase = phaseCountdown // leave the lobby before updateAccepting
 	r.updateAccepting()
@@ -496,7 +512,7 @@ func (r *Room) endRound(now time.Time) {
 
 	// Players disqualified this round go out first and count toward the cut,
 	// so a cheater in the room does not cost an honest player their place.
-	k := eliminateCount(len(alive) + r.roundDQs)
+	fielded := len(alive) + r.roundDQs
 	dqs := r.roundDQs
 	contenders := make([]*player, 0, len(alive))
 	for _, p := range alive {
@@ -512,9 +528,17 @@ func (r *Room) endRound(now time.Time) {
 			contenders = append(contenders, p)
 		}
 	}
-	k = max(0, k-dqs)
-
 	sort.SliceStable(contenders, func(i, j int) bool { return contenders[i].attempt.beats(&contenders[j].attempt) })
+	var k int
+	if r.cfg.RoundsToWin == 0 {
+		k = max(0, eliminateCount(fielded)-dqs)
+	} else if len(contenders) > 0 {
+		winner := contenders[0]
+		winner.points++
+		if winner.points >= r.cfg.RoundsToWin {
+			k = len(contenders) - 1 // that decides the game
+		}
+	}
 	for i := len(contenders) - 1; i >= len(contenders)-k; i-- {
 		contenders[i].alive = false
 		r.eliminated = append(r.eliminated, contenders[i].id)
@@ -524,6 +548,7 @@ func (r *Room) endRound(now time.Time) {
 	for i, p := range alive {
 		end.Players[i] = protocol.RoundResult{
 			ID: p.id, Progress: uint16(p.attempt.correct), WPM: r.wpm(p, now), Eliminated: !p.alive,
+			Points: uint8(p.points),
 		}
 	}
 	r.broadcast(end.Encode())
